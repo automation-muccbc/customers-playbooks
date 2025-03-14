@@ -1,0 +1,29 @@
+
+
+ontap/export_policy/create
+--------------------------
+cluster:
+  management_ip: jamaica.muccbc.hq.netapp.com
+  name: jamaica.muccbc.hq.netapp.com
+
+svm:
+  allowed_protocols: nfs
+  language: c.utf_8
+  name: svm_alexeym_cedacri0
+  services:
+    cifs:
+      allowed: false
+    nfs:
+      allowed: true
+  subtype: default
+
+export_policy:
+  name: EP_data_vol1
+  rules:
+  - client_match: 0.0.0.0/0
+    protocol: nfs
+    ro_rule: any
+    rule_index: 1
+    rw_rule: any
+    super_user_security: sys
+

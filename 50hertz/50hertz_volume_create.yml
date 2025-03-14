@@ -119,7 +119,7 @@
         
         - set_fact:
             vol_name: "{{ vol_prefix }}000"
-          when: existing_vols.ontap_info.storage_volumes.num_records | int == 0
+          when: existing_vols.ontap_info.storage_volumes.num_records | int == 0 #????
         
         - name: Set existing volumes list
           ansible.builtin.set_fact:
@@ -129,14 +129,14 @@
         - name: Set new volume name
           ansible.builtin.set_fact:
             vol_name: "{{ existing_volumes_list | increment_names(1) }}"
-          when: existing_vols.ontap_info.storage_volumes.num_records | int > 0
+          when: existing_vols.ontap_info.storage_volumes.num_records | int > 0 #????
 
             
     # when descriptive naming is used
     - set_fact:
         vol_name: "{{ vol_prefix }}{{ vars_ext.input_postfix_server}}{{ vars_ext.input_postfix_app}}"
         export_policy: 
-          name: "{{ vars_ext.input_postfix_server[1:] }}"
+          name: "{{ vars_ext.input_postfix_server[1:] | default('UNDEFINED') }}"
           rorule: "any"
           rwrule: "sys"
           superuser: "sys"
@@ -168,7 +168,7 @@
           - "Searched in aggr list: {{ aggregate_list | join(', ') }}"
           - "Suitable aggregate:    {{ aggr_lookup.aggregate.name }}"
           - "New volume name:       {{ vol_name }}"
-          - "Export policy:         {{ export_policy }}"
+          - "Export policy:         {{ export_policy | default('UNDEFINED') }}"
     
     - name: Checking if volume "{{ vol_name }}" exists
       netapp.ontap.na_ontap_rest_info:
@@ -193,12 +193,12 @@
         vserver:               "{{ vars_ext.input_svm }}"
         aggregate_name:        "{{ aggr_lookup.aggregate.name }}"
         language:              C.UTF-8
-        size:                  5
+        size:                  500
         state:                 present
         junction_path:         /{{ vol_name }}
         volume_security_style: unix
         snapshot_policy:       default
-        space_guarantee:       none
+        space_guarantee:       volume
         wait_for_completion:   yes
       when: vars_ext.vol_create | bool
           

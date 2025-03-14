@@ -1,0 +1,47 @@
+vars_defaults:
+  svm_default:
+    svm: 
+      name: svm_alexeym_default01
+      allowed_protocols:
+        - cifs
+        - nfs
+      services:
+          cifs:
+            allowed: true
+          nfs:
+            allowed: false
+      subtype: default
+      language: c.utf_8
+  
+    volume:
+        wait_for_completion: true
+        percent_snapshot_space: 5                     # ONTAP default
+        space_guarantee:        'none'
+        read_realloc:           'off'                 # ONTAP default
+        language:               c.utf_8
+        type:                   rw
+        size_unit:              gb
+        snapshot_policy:
+          name:                 'none'
+        fractional_reserve:     0                     # ONTAP default
+        security_style:         unix
+        encrypt:                false
+        snaplock:
+          type:                 non_snaplock          # options: compliance, enterprise, non_snaplock
+        tiering_policy:
+          name:                 'none'
+        volume_autosize:
+          mode:                 'off'                 # ONTAP default 
+        volume_efficiency:
+            enable_inline_compression: true
+            enable_compression:        true
+            volume_efficiency:         start
+            policy:                    default
+    qtree:
+        security_style:    unix
+        unix_group:        root
+        unix_user:         root
+        oplocks:           true
+
+vars_overrides:
+vars_templates:

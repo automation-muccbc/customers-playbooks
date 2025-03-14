@@ -1,0 +1,46 @@
+
+
+ontap/volume/create
+-------------------
+cluster:
+  management_ip: jamaica.muccbc.hq.netapp.com
+  name: jamaica.muccbc.hq.netapp.com
+
+svm:
+  allowed_protocols: nfs
+  language: c.utf_8
+  name: svm_alexeym_cedacri0
+  services:
+    cifs:
+      allowed: false
+    nfs:
+      allowed: true
+  subtype: default
+
+volume:
+  encrypt: false
+  fractional_reserve: 0
+  language: c.utf_8
+  name: data_vol1
+  percent_snapshot_space: 5
+  read_realloc: 'off'
+  security_style: unix
+  size: '5'
+  size_unit: gb
+  snaplock:
+    type: non_snaplock
+  snapshot_policy:
+    name: none
+  space_guarantee: none
+  tiering_policy:
+    name: none
+  type: rw
+  volume_autosize:
+    mode: 'off'
+  volume_efficiency:
+    enable_compression: true
+    enable_inline_compression: true
+    policy: default
+    volume_efficiency: start
+  wait_for_completion: true
+

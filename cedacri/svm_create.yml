@@ -1,0 +1,83 @@
+- hosts: localhost
+  gather_facts: no
+  vars:
+    vars_path:           /app/dist/persistent/playbooks/vars
+    qlogname: "create_svm_vol.cedacri"       # log file name prefix
+    qlogdir:  "{{ vars['playbook_dir'] }}/logs"    # log file directory
+
+  vars_files:
+    - "vars/default.yml"
+    - "vars/local.yml"
+  tasks:
+    - name: load vars
+      include_vars:
+        file: "{{ playbook_dir }}/vars/defaults.yml"
+    - name: load vars
+      include_vars:
+        file: "{{ playbook_dir }}/vars/local.yml"
+
+    - name: Read token
+      ansible.builtin.set_fact:
+        vault_token_ro: "{{ (lookup('file', vars_path+'/cbc-api-tokens.json') | from_json)['vault_token'] }}"
+      no_log: true
+
+    - name: Read Vault secrets
+      ansible.builtin.include_role: 
+        name: muccbc.security.get_vault_creds
+      vars:
+        secret_path: "{{ item }}"
+        vault_token: "{{ vault_token_ro }}"
+        vault_type: hashicorp
+        # become and OS type is the same. User of os type is used for ssh connection. 
+        # Ex.: on ubuntu connection user is ububntu, on Centos - centos etc (as per OS standards)
+        ssh_ostype: "{{ kvm_tmpl_maps.vm_templates[vars_ext.vm[0].os_template].become }}"
+      no_log: true
+      loop: # secret paths
+        - ontap
+
+    - ansible.builtin.include_role:
+        name: netapp_ps.cedacri.facts
+      vars:
+        qtask: credentials
+    # - debug: var=playbook_dir
+    # - debug: var=vars_defaults
+
+    # - name: debug local vars
+    #   debug: var=vars_local
+    
+    - name: Create SVM
+      include_role:
+        name: netapp_ps.ontap.svm
+      vars:
+        qtask: facts
+        qchild: svm_default
+
+    - name: Create SVM
+      include_role:
+        name: netapp_ps.ontap.svm
+      vars:
+        qtask: create
+        qchild: svm_default
+
+    - ansible.builtin.include_role:
+        name: netapp_ps.ontap.export_policy
+      vars:
+        qtask: facts
+        qchild: svm_default
+    - ansible.builtin.include_role: 
+        name: netapp_ps.ontap.export_policy
+      vars:
+        qtask: create
+        qchild: svm_default
+
+    - ansible.builtin.include_role:
+        name: netapp_ps.ontap.volume
+      vars:
+        qtask: facts
+        qchild: svm_default
+    - ansible.builtin.include_role:
+        name: netapp_ps.ontap.volume
+      vars:
+        qtask: create
+        qchild: svm_default
+        
