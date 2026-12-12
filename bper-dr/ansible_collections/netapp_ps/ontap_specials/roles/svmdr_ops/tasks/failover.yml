@@ -1,0 +1,112 @@
+---
+# tasks file for svmdr_failover
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[svmdr.snapmirror.destination.cluster.name]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[svmdr.snapmirror.source.cluster.name]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Snapmirror update
+  netapp.ontap.na_ontap_snapmirror:
+    <<:                *dest_auth
+    state:             present
+    update:            true
+    source_endpoint:
+      cluster:         "{{ svmdr.snapmirror.source.cluster.name }}"
+      path:            "{{ svmdr.snapmirror.source.svm.path }}"
+    destination_endpoint:
+      cluster:         "{{ svmdr.snapmirror.destination.cluster.name }}"
+      path:            "{{ svmdr.snapmirror.destination.svm.path }}"
+
+- name: Wait for transfer to complete
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+    parameters:
+      source.path: "{{ input_prod_svm }}:"
+  register: sm_transfer_result_update
+  until: sm_transfer_result_update.ontap_info.snapmirror_relationships.records[0].transfer.state | lower == "success"
+  retries: "{{ sm_state_retries | default(100) }}"
+  delay:   "{{ sm_state_delay   | default(5) }}"
+
+- name: Stop PROD SVM [{{ svmdr.snapmirror.source.svm.name }}]
+  netapp.ontap.na_ontap_svm:
+    <<:                *src_auth
+    state:             present
+    admin_state:       stopped
+    name:              "{{ svmdr.snapmirror.source.svm.name }}"
+
+- name: "Snapmirror quiesce + break"
+  netapp.ontap.na_ontap_snapmirror:
+    <<:                *dest_auth
+    state:             present
+    #update:            true
+    source_endpoint:
+      cluster:         "{{ svmdr.snapmirror.source.cluster.name }}"
+      path:            "{{ svmdr.snapmirror.source.svm.path }}"
+    destination_endpoint:
+      cluster:         "{{ svmdr.snapmirror.destination.cluster.name }}"
+      path:            "{{ svmdr.snapmirror.destination.svm.path }}"
+    relationship_state: broken
+
+- name: Wait for transfer to complete
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+    parameters:
+      source.path: "{{ svmdr.snapmirror.source.svm.path }}"
+  register: sm_transfer_result_break_debug
+
+- debug: var=sm_transfer_result_break_debug
+
+- name: Wait for transfer to complete
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+    parameters:
+      source.path: "{{ svmdr.snapmirror.source.svm.path }}"
+  register: sm_transfer_result_break
+  until: sm_transfer_result_break.ontap_info.snapmirror_relationships.records[0].transfer.state | lower == "success"
+  retries: "{{ sm_state_retries | default(100) }}"
+  delay:   "{{ sm_state_delay   | default(5) }}"
+
+- name: Starting DR SVM [{{ svmdr.snapmirror.destination.svm.name }}]
+  netapp.ontap.na_ontap_svm:
+    <<:                *dest_auth
+    state:             present
+    admin_state:       running
+    name:              "{{ svmdr.snapmirror.destination.svm.name }}"
+
+- name: "SVMDR: failover completed"
+  ansible.builtin.debug:
+    msg: "SVMDR failover completed successfully. Prod SVM: {{ svmdr.snapmirror.source.svm.name }}, DR SVM: {{ svmdr.snapmirror.destination.svm.name }}"
+...

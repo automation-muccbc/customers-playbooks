@@ -1,0 +1,7 @@
+{%- if svm_read_data.cifs_local_group is defined -%}
+cifs_local_group:
+{% for cifs_group in svm_read_data.cifs_local_group %}
+  - name:        '{{ cifs_group.name }}'
+    description: '{{ cifs_group.description | default(omit) }}'
+{% endfor %}
+{% endif %}

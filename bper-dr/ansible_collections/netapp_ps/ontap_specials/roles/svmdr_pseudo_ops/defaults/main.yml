@@ -1,0 +1,4 @@
+---
+# defaults file for svmdr_pseudo_ops
+sm_state_retries: 100
+sm_state_delay: 5

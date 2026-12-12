@@ -1,0 +1,69 @@
+---
+- name: "Role - ontap/job_schedule/create"
+  when: 
+    - svm.name          | default(false)
+    - job_schedule.name | default(false)
+  block:
+  - set_fact:
+      auth: &auth
+        hostname: "{{ auth_rest.hostname | default(omit) }}"
+        username: "{{ auth_rest.username | default(omit) }}"
+        password: "{{ auth_rest.password | default(omit) }}"
+        key_filepath: "{{ auth_rest.key_filepath | default(omit) }}"
+        cert_filepath: "{{ auth_rest.cert_filepath | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest: always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_cluster:  "{{ cluster   | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/job_schedule/create','cluster',qlogdir,qlogname) }}"
+      l_svm:      "{{ svm       | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','svm',qlogdir,qlogname) }}"
+      l_job_schedule:    "{{ job_schedule     | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','job_schedule',qlogdir,qlogname) }}"
+
+  - name: "Create job schedule for cluster [{{ cluster.name }}]"
+    netapp.ontap.na_ontap_job_schedule:
+      <<:                *auth
+      state:             present
+      vserver:           "{{ svm.name }}"
+      name:              "{{ job_schedule.name }}"
+      job_minutes:       "{{ job_schedule.cron.minutes  | default('0') }}"
+      job_hours:         "{{ job_schedule.cron.hours    | default(omit) }}"
+      job_months:        "{{ job_schedule.cron.months   | default(omit) }}"
+      job_days_of_month: "{{ job_schedule.cron.days     | default(omit) }}"
+      job_days_of_week:  "{{ job_schedule.cron.weekdays | default(omit) }}"
+    when: job_schedule.scope | default('cluster') == 'cluster'
+  
+  - name: Job schedule create with REST
+    when:
+      - job_schedule.scope | default('cluster') == 'svm'
+    block:
+      - name: Check if Job Schedule exists
+        ansible.builtin.uri:
+          url: "https://{{ auth_rest.hostname }}/api/cluster/schedules?scope=svm&name={{ job_schedule.name }}&svm.name={{ svm.name }}"
+          method: GET
+          validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+          url_username: "{{ auth_rest.username }}"
+          url_password: "{{ auth_rest.password }}"
+          return_content: true
+        register: job_schedule_exists
+
+      - name: "Create job schedule [{{ job_schedule.name }}] for SVM [{{ svm.name }}]"
+        netapp.ontap.na_ontap_restit:
+          <<:                *auth
+          api:               /cluster/schedules
+          method:            POST
+          body:
+            name:            "{{ job_schedule.name }}"
+            svm.name:        "{{ svm.name }}"
+            #type:            "{{ job_schedule.type | default('cron') }}"
+            interval:        "{{ job_schedule.interval if job_schedule.type == 'interval' else omit }}"
+            cron:
+              minutes:       "{{ job_schedule.cron.minutes  | default('0') }}"
+              hours:         "{{ job_schedule.cron.hours    | default(omit) }}"
+              months:        "{{ job_schedule.cron.months   | default(omit) }}"
+              days:          "{{ job_schedule.cron.days     | default(omit) }}"
+              weekdays:      "{{ job_schedule.cron.weekdays | default(omit) }}"
+        when: job_schedule_exists.json.num_records == 0
+  
+...

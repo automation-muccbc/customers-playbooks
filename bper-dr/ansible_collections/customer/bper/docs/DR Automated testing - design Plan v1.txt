@@ -1,0 +1,252 @@
+Automation Design Plan
+
+Customer: BPER Services 
+Document status: DRAFT v.1
+Author: Alexey Mikhaylov <alexeym@netapp.com>
+
+Table of contents
+1.	Workflows in scope
+2.	Terminology
+3.	Automation technology core stack
+4.	NetApp technologies
+5.	Complete DR test
+6.	Complete DR test SnapLock volumes
+7.	Quick DR test
+
+
+1.	Workflows in scope
+
+2.	Complete DR test
+Technology: SVMDR
+3.	Complete DR test Snaplock volumes
+Technology: SVM clone with Snapmirror
+4.	Quick DR test
+Technology: Flexvolume Clone
+
+2. Terminology
+NetApp SVMDR
+A NetApp Snapmirror type of data protection relationship. In this type of data protection relationship, all or part of the SVM's configuration, from NFS exports and SMB shares to RBAC, is replicated, as well as the data in the volumes that the SVM owns.
+
+NetApp FlexClone volume
+FlexClone volumes are writable, point-in-time copies of a parent FlexVol volume.
+SVMDR identity preservation
+When creating an SVM DR relationship, SnapMirror can protect just volume or CG data or it can protect both the data and the SVM NAS configuration information. 
+Parameter identity-preserve: false
+SVM configuration information is not replicated. Network configuration will need to be configured with different parameters.
+Parameter identity-preserve: true
+For DR use cases, where it is desirable to enable NAS clients to reconnect to the NFS exports after the DR failover event, SnapMirror must be configured to replicate the SVM configuration information along with the SVM’s volumes. Network configuration is identical to source SVM. Although, some configuration can be excluded from replication.
+
+3. Automation technology core stack
+-	RedHat Ansible
+-	NetApp ONTAP modules
+-	NetApp ONTAP Ansible collection
+-	VMWare Aria
+
+4.	NetApp Technologies
+-	NetApp SVMDR
+-	NetApp SnapMirror
+-	NetApp Flexclone
+
+5.	Complete DR test
+
+Pre-requisites
+
+ONTAP cluster:
+-	Production side vserver for test routines (subtype: default)
+-	DR side vserver for test routines (subtype: dp-destination)
+-	Data volumes resided on production vserver
+-	vserver peering is established
+-	User with access rights: all ONTAP clusters involved
+-	SVMDR Snapmirror initialed. Identity Preservation: true
+
+Ansible Control Station:
+-	Ansible control station with netapp.ontap modules installed (version: latest greatest)
+-	netapp.ontap Ansible collection (version: latest greatest)
+
+
+Reference documents
+-	https://kb.netapp.com/on-prem/ontap/DP/SnapMirror/SnapMirror-KBs/Procedure_for_SVM_disaster_recovery_and_reverse_resync_in_system_manager_GUI
+-	https://kb.netapp.com/on-prem/ontap/DP/SnapMirror/SnapMirror-KBs/SVMDR_testing_procedure
+
+Data volume type application
+Flexvol data volumes are supported.
+SnapLock type: 
+-	non-SnapLock
+
+Scenario
+Disaster Recovery scenario in scope: Planned failover.
+Scenario includes failover and failback sub-workflows.
+
+Planned failover includes operator-initiated failover from SVM serving data on production site to DR site SVM. Network configuration is preserved to allow clients access data seamlessly without a disruption or re-connection.
+Failback includes operator-initiated failback which is activating SVM on production site to serve data. 
+Delta of data written on DR site is to be replicated back to production site and served from production site. DR site SVM is deactivated to stand-by offline mode.
+
+Failover sub-workflow automation
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Validating production, DR servers’ state and failover readiness
+3.	Stop production site SVM
+4.	Break Snapmirror relationship
+5.	Activate (start) SVM on DR site
+Failback sub-workflow automation
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Validating production, DR VMSs state and failback readiness
+3.	Reverse replication of data delta from DR to production site SVM
+4.	Deactivating (stopping) DR site SVM
+5.	Break reverse SnapMirror relationship
+6.	Activating (starting) production SVM
+7.	Re-establishing SnapMirror relationship replication from production to DR site SVM
+
+
+Workflow success criteria
+Failover:
+-	DR SVM is started
+-	Production SVM is stopped
+-	Data is served from DR site SVM
+-	The sub-workflow execution did not finish due to an unrecoverable error
+Failback:
+-	Production SVM state is running while DR SVM is stopped
+-	Data is reversed from DR to Production site volumes
+-	SnapMirror relationship is configured to transfer data production -> DR
+-	The sub-workflow execution did not finish due to an unrecoverable error
+
+
+
+Input variables
+Input variables are passed to Ansible playbook as extra vars.
+
+6.	Complete DR test SnapLock volumes
+
+Pre-requisites
+
+ONTAP cluster:
+-	Production side vserver for test routines (subtype: default)
+-	DR side vserver for test routines (subtype: default, admin-state: stopped)
+-	Data volumes resided on production vserver
+-	vserver peering is established
+-	Snapmirror relationships from production volumes to DR site are established and healthy
+-	User with access rights: all ONTAP clusters involved
+
+Ansible Control Station:
+-	Ansible control station with netapp.ontap modules installed (version: latest greatest)
+-	netapp.ontap Ansible collection (version: latest greatest)
+
+
+Reference documents
+-	https://kb.netapp.com/on-prem/ontap/DP/SnapMirror/SnapMirror-KBs/Guidelines_for_SnapMirror_Disaster_Recovery_DR_testing_and_reverse_SnapMirror_in_ONTAP 
+
+Data volume type application
+Flexvol data volumes are supported.
+SnapLock type: 
+-	non-SnapLock
+-	SnapLock Enterprise
+-	SnapLock Compliance
+
+Scenario
+-	DR SVM configuration verification and synchronization.
+-	Disaster Recovery scenario in scope: Planned failover.
+-	Scenario includes failover and failback sub-workflows.
+
+Planned failover includes operator-initiated failover from SVM serving data on production site to DR site SVM. Network configuration is preserved to allow clients access data seamlessly without a disruption or re-connection.
+Failback includes operator-initiated failback which is activating SVM on production site to serve data. 
+Delta of data written on DR site is to be replicated back to production site and served from production site. DR site SVM is deactivated to stand-by offline mode.
+
+Sub-workflows (in execution order)
+DR SVM configuration synchronization and data volumes replication 
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Validate DR SVM configuration and replicate selected Source SVM parameters to DR SVM
+3.	Establish SnapMirror relationships for data volumes from source SVM to DR SVM
+Failover routine
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Validating production, DR VMSs state and failover readiness
+3.	Stop production site SVM
+4.	Break Snapmirror relationship
+5.	Activate (start) SVM on DR site
+
+Failback routine
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Validating production, DR SVMs state and failback readiness
+3.	Reverse replication of data delta from DR to production site SVM
+4.	Deactivating DR site SVM
+5.	Break reverse Snapmirror relationship
+6.	Activating (starting) production SVM
+7.	Re-establishing Snapmirror relationship replication from production to DR site SVM
+
+Workflow success criteria
+Failover:
+-	DR SVM is started
+-	Production SVM is stopped
+-	Data is served from DR site SVM
+-	The sub-workflow execution did not finish due to an unrecoverable error
+Failback:
+-	Production SVM state is running while DR SVM is stopped
+-	Data is reversed from DR to Production site volumes
+-	SnapMirror relationship is configured to transfer data production -> DR
+-	The sub-workflow execution did not finish due to an unrecoverable error
+
+Input variables
+Input variables are passed to Ansible playbook as extra vars.
+
+
+7. Quick DR test
+
+Pre-requisites
+
+ONTAP cluster:
+-	Production vserver for test routines (subtype: default)
+-	DR vserver for test routines (subtype: default)
+-	Data volumes for test routines
+-	User with access rights: all ONTAP clusters involved
+
+Ansible Control Station:
+-	Ansible control station with netapp.ontap modules installed (version: latest greatest)
+-	netapp.ontap Ansible collection (version: latest greatest)
+
+
+Scenario
+-	Create test environment with selected configuration of test SVM identical to source SVM
+-	Data volumes of supported SnapLock types are cloned into the new SVM
+-	Delete test environment
+
+
+Sub-workflows
+
+DR SVM configuration synchronization and data volumes clone
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Validate configuration and replicate selected Source SVM parameters to DR SVM
+3.	Clone data volumes of supported SnapLock types from Source SVM to DR SVM
+ 
+DR environment removal
+Sub-workflow is implemented as Ansible playbook.
+Includes the following high-level steps after initiation from VMWare Aria execution:
+1.	Validating input parameters
+2.	Delete data volume clones
+3.	Delete DR SVM and all related entities
+
+Success criteria
+
+Create test environment:
+-	Test environment contains of:
+o	DR SVM with selected parameters identical to a source SVM
+o	Source SVM volumes of supported SnapLock types are cloned to the DR SVM
+-	The sub-workflow execution did not finish due to an unrecoverable error
+
+Remove test environment:
+-	Test environment DR SVM is deleted with all related entities
+-	The sub-workflow execution did not finish due to an unrecoverable error
+
+
+Input variables
+Input variables are passed to Ansible playbook as extra vars.
+

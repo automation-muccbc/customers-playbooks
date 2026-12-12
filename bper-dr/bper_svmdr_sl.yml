@@ -1,0 +1,353 @@
+---
+- name: "Pseudo SVMDR: clone SVM, replicate volumes with SnapMirror, cleanup, failover and failback ops"
+  hosts: localhost
+  become: false
+  gather_facts: false
+  collections:
+    - customer.bper
+    - netapp_ps.ontap_specials
+    - netapp_ps.ontap
+    - netapp_ps.maf
+  connection: local
+  environment:
+    http_proxy: ""       # disable proxy
+    https_proxy: ""      
+  vars_files:
+    - "vars/customer/bper/defaults_svmdr_sl.yml"
+    # all in one inventory file
+    - "vars/customer/bper/inventory.yml"
+  vars:
+    qlogname: "svmdr_sl_{{ input_operation }}.bper"                # log file name prefix
+    qlogdir:  "{{ vars['playbook_dir'] }}/logs"                    # log file directory
+    safe_remove_dest: True  # removal will preserve peering and auxiliary network interfaces
+    master_child: svmdr_pseudo
+    svm_cloning_opts:
+      svm_clone_destination: 'remote'
+      cifs:
+        name:                "{{ input_dr_cifs_name }}"
+      network:
+        lif_state:           'down'             # 'up' or 'down'
+        lif_port:            "{{ dr_lif_port   | default (omit) }}"
+        ipspace:             "{{ input_ipspace | default ('Default') }}"
+      svm:
+        admin_state:         'stopped'  # 'running' or 'stopped'
+    svm_clone_config:
+        - dns
+        - route
+        - export_policy
+        - nfs
+        - name_mapping
+        - unix_group
+        - unix_user
+        - snapshot_policy
+        - snapmirror_policy
+        - job_schedule
+        - quota_rule     # has dependency on volumes and win/unix users
+        - lif            # has dependency on cifs
+        - fpolicy        # has dependency on cifs if cifs is enabled
+
+        # - audit         # not supported with volumes type DP
+        # - iscsi
+        - cifs
+        - cifs_share
+        - cifs_local_group
+        - cifs_local_user
+        - cifs_privilege  # has dependency on cifs data
+
+  tasks:
+    # Setup credential facts
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: credentials
+
+    # Validate input variables
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: svmdr_pseudo_input_validation
+    
+    # SVMDR pseudo pre-flight checks - general
+    - ansible.builtin.include_role:
+        name: customer.bper.logic
+      vars:
+        qtask: svmdr_pseudo_00_preflight_checks
+
+    # Set variables for pseudo SVMDR SVM
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: svmdr_pseudo_svm_info
+        
+############### CREATE & SM BLOCK ########################
+
+    - name: Create SVM clone and volumes, peer SVMs 
+      when:
+        - input_operation == 'create_and_sm'
+      block:
+        - name: Read data and create SVM
+          include_role: 
+            name: netapp_ps.ontap_specials.svm_clone
+          vars:
+            qtask:            create
+            dryrun:           "{{ input_dryrun | default (false) }}"
+            source_info:      "{{ svmdr_pseudo.source }}"      # dict
+            dest_info:        "{{ svmdr_pseudo.destination }}" # dict
+            target_svm_name:  "{{ svmdr_pseudo.destination.svm.name }}"
+            api_path_subset:  svm
+            mchild:           "{{ master_child }}" #clone_source
+            nolog: false
+            svm_clone_options: "{{ svm_cloning_opts }}"
+            clone_config: "{{  svm_clone_config | default([]) }}"
+              
+      
+        # Set variables for SVMDR SnapMirror relationships
+        - ansible.builtin.include_role:
+            name: customer.bper.facts
+          vars:
+            qtask: svmdr_pseudo_info
+        
+        # Check vserver peering exists
+        - ansible.builtin.include_role:
+            name: customer.bper.logic
+          vars:
+            qtask: svmdr_pseudo_00_preflight_create_and_sm
+
+        - name: Volume create and SM block
+          when: 
+            - not ignore_volume_create | bool
+          block:
+        # Create destination volumes
+            - ansible.builtin.include_role: 
+                name: netapp_ps.ontap.volume
+              vars:
+                qtask: facts_multi
+                qchild: svmdr_pseudo
+
+            - ansible.builtin.include_role: 
+                name: netapp_ps.ontap.volume
+              vars:
+                qtask: create_multi
+                qchild: svmdr_pseudo
+                       
+            # Create Snapmirror relationships async and initialize
+            - ansible.builtin.include_role: 
+                name: netapp_ps.ontap.snapmirror_async
+              vars:
+                qtask: facts
+                qchild: svmdr_pseudo
+            - ansible.builtin.include_role: 
+                name: netapp_ps.ontap.snapmirror_async
+              vars:
+                qtask: create_async
+                qchild: svmdr_pseudo
+
+            # Mount destination volumes after SM initilize
+            - ansible.builtin.include_role: 
+                name: netapp_ps.ontap.volume
+              vars:
+                qtask: facts_multi
+                qchild: svmdr_pseudo
+
+            - ansible.builtin.include_role: 
+                name: netapp_ps.ontap.volume
+              vars:
+                qtask: mount_multi
+                qchild: svmdr_pseudo
+
+        - name: Create finals (e.g. cifs share, level 100 deps)
+          include_role: 
+            name: netapp_ps.ontap_specials.svm_clone
+          vars:
+            qtask:            create_finals
+            qchild:           svmdr_pseudo
+            dryrun:           "{{ input_dryrun | default (false) }}"
+            source_info:      "{{ svmdr_pseudo.source }}"      # dict
+            dest_info:        "{{ svmdr_pseudo.destination }}" # dict
+            target_svm_name:  "{{ svmdr_pseudo.destination.svm.name }}"
+            api_path_subset:  svm
+            mchild:           svmdr_pseudo #clone_source
+            nolog: false
+            clone_config:     "{{  svm_clone_config | default([]) }}"
+          when: 
+            - not dryrun | default(false) | bool
+
+        - name: Set SVM state
+          include_role: 
+            name: netapp_ps.ontap_specials.svm_clone
+          vars:
+            qtask:            state
+            dryrun:           "{{ input_dryrun | default (false) }}"
+            source_info:      "{{ svmdr_pseudo.destination }}"      
+            dest_info:        "{{ svmdr_pseudo.destination }}"           
+            target_svm_name:  "{{ svmdr_pseudo.destination.svm.name }}" 
+            api_path_subset:  svm
+            nolog: false
+            clone_config: []
+            svm_name:            "{{ svmdr_pseudo.destination.svm.name }}"
+            svm_state:           stopped
+            change_state_target: 'destination'  # 'source' or 'destination'
+          when: 
+            - not dryrun | default(false) | bool
+
+############## CLEAN UP BLOCK ######################## TODO
+    - name: Cleanup block
+      when:
+        - input_operation == 'cleanup'
+      block:
+        # Set variables for SVMDR SnapMirror relationships
+        - ansible.builtin.include_role:
+            name: customer.bper.facts
+          vars:
+            qtask: svmdr_pseudo_info_cleanup
+
+        - debug: var=vars_local
+
+        # Create Snapmirror relationships async and initialize
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.snapmirror_async
+          vars:
+            qtask: facts
+            qchild: svmdr_pseudo
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.snapmirror_async
+          vars:
+            qtask: delete_async
+            qchild: svmdr_pseudo
+
+################## REMOVE BLOCK ########################
+
+    - name: Destination removal block
+      when:
+        - input_operation == 'remove_dest'
+      block:
+        # Collect SM  information
+        - ansible.builtin.include_role:
+            name: customer.bper.facts
+          vars:
+            qtask: svmdr_pseudo_info_delete
+        
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.snapmirror
+          vars:
+            qtask: facts_multi
+            qchild: svmdr_pseudo
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.snapmirror
+          vars:
+            qtask: delete_multi
+            qchild: svmdr_pseudo
+
+        # Peer SVMs
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.vserver_peer
+          vars:
+            qtask: facts
+            qchild: svmdr_pseudo
+          when: 
+            - not safe_remove_dest | default(false) | bool
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.vserver_peer
+          vars:
+            qtask: delete
+            qchild: svmdr_pseudo
+          when: 
+            - not safe_remove_dest | default(false) | bool
+
+        - name: Read dest SVM data
+          include_role: 
+            name: netapp_ps.ontap_specials.svm_clone
+          vars:
+            qtask:            readonly
+            dryrun:           "{{ input_dryrun | default (false) }}"
+            source_info:      "{{ svmdr_pseudo.destination }}"           #read only dest info
+            dest_info:        "{{ svmdr_pseudo.destination }}"           #read only dest info
+            target_svm_name:  "{{ svmdr_pseudo.destination.svm.name }}"  #read only dest info
+            api_path_subset:  svm
+            mchild:           "{{ master_child }}" #clone_source
+            nolog: false
+            clone_config: []
+
+        - debug: var=vars_local
+        - debug: var=vars_defaults
+
+        # Delete SVM
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.svm
+          vars:
+            qtask: facts_delete
+            qchild: "{{ master_child }}" #clone_source
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap.svm
+          vars:
+            qtask: delete
+            qtask_safe: "{{ safe_remove_dest | default(false) }}"
+            keep_lifs: ['*AUX*']
+            qchild: "{{ master_child }}" #clone_source
+
+        # - debug: var=vars_local
+        # - fail: msg=STOP
+
+################### FAILOVER BLOCK ########################
+
+    - name: Failover block
+      when:
+        - input_operation == 'failover'
+      block:
+         # Collect SVMDR destination information
+        - ansible.builtin.include_role:
+            name: customer.bper.facts
+          vars:
+            qtask: svmdr_pseudo_ops_info
+        ## SVMDR pre-flight checks
+        - ansible.builtin.include_role:
+            name: customer.bper.logic
+          vars:
+            qtask: svmdr_pseudo_00_preflight_failover
+        
+        # execute SVMDR pseudo failover operation
+        - ansible.builtin.include_role:
+            name: netapp_ps.ontap_specials.svmdr_pseudo_ops
+          vars:
+            qtask:            failover
+            cifs_dr_name:     "{{ input_dr_cifs_name }}"
+            cifs_prod_name:   "{{ input_prod_cifs_name }}"
+            skip_cifs_rename: "{{ input_skip_cifs_rename | default(false) }}"
+            sm_policy:        "{{ sm_policy_name | default('DPDefault') }}"  # SnapMirror policy for Snaplock volumes
+
+#################### FAILBACK BLOCK ########################
+
+    - name: Failback block
+      when:
+        - input_operation == 'failback'
+      block:
+        # Collect SVMDR destination information
+        - ansible.builtin.include_role:
+            name: customer.bper.facts
+          vars:
+            qtask: svmdr_pseudo_ops_info
+        ## SVMDR pre-flight checks
+        - ansible.builtin.include_role:
+            name: customer.bper.logic
+          vars:
+            qtask: svmdr_pseudo_00_preflight_failback
+        
+        # execute SVMDR pseudo failback operation
+        - ansible.builtin.include_role:
+            name: netapp_ps.ontap_specials.svmdr_pseudo_ops
+          vars:
+            qtask:            failback
+            cifs_dr_name:     "{{ input_dr_cifs_name }}"
+            cifs_prod_name:   "{{ input_prod_cifs_name }}"
+            skip_cifs_rename: "{{ input_skip_cifs_rename | default(false) }}"
+            sm_policy:        "{{ sm_policy_name | default('DPDefault') }}"  # SnapMirror policy for Snaplock volumes
+
+    
+    - name: Report
+      debug:
+        msg: "SVMDR Snaplock operation {{ input_operation }} completed successfully."
+      when: 
+        - not input_dryrun | default(false) | bool
+        - input_operation | lower in ['create_and_sm', 'remove_dest', 'cleanup']
+
+    

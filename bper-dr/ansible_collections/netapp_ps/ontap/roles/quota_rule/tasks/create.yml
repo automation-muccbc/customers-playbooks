@@ -1,0 +1,44 @@
+---
+- name: "Role - ontap/quota_rule/create"
+  delegate_to: localhost
+  when: 
+    - svm.name           | default(false)
+    - quota_rule.volume  | default(false) 
+  block:
+  - set_fact:
+      auth: &auth
+        hostname:       "{{ auth_rest.hostname       | default(omit) }}"
+        username:       "{{ auth_rest.username       | default(omit) }}"
+        password:       "{{ auth_rest.password       | default(omit) }}"
+        key_filepath:   "{{ auth_rest.key_filepath   | default(omit) }}"
+        cert_filepath:  "{{ auth_rest.cert_filepath  | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest:       always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_cluster:       "{{ cluster       | to_nice_yaml(2) | indent(2,true)  | netapp_ps.maf.do_log('ontap/quota_rule/create','cluster',qlogdir,qlogname) }}"
+      l_svm:           "{{ svm           | to_nice_yaml(2) | indent(2,true)  | netapp_ps.maf.do_log('','svm',qlogdir,qlogname) }}"
+      l_quota_rule:    "{{ quota_rule    | to_nice_yaml(2) | indent(2,true)  | netapp_ps.maf.do_log('','quota_rule',qlogdir,qlogname) }}"
+
+  - debug: var=quota_rule
+    ## Create Quota Rule
+  - name: "Create Quota Rule for volume[{{ quota_rule.volume }}]"          
+    netapp.ontap.na_ontap_quotas:
+      <<:                       *auth
+      state:                    present
+      vserver:                  "{{ svm.name }}"
+      volume:                   "{{ quota_rule.volume }}"
+      disk_limit:               "{{ quota_rule.disk_limit | string    + 'B' if quota_rule.disk_limit      is defined else omit }}"
+      soft_disk_limit:          "{{ quota_rule.soft_disk_limit | string + 'B' if quota_rule.soft_disk_limit is defined else omit }}"
+      file_limit:               "{{ quota_rule.file_limit            | default(omit) }}"
+      soft_file_limit:          "{{ quota_rule.soft_file_limit       | default(omit) }}"
+      perform_user_mapping:     "{{ quota_rule.perform_user_mapping  | default(omit) }}"
+      qtree:                    "{{ quota_rule.qtree                 | default('') }}"
+      quota_target:             "{{ quota_rule.quota_target          | default('') }}"
+      type:                     "{{ quota_rule.type                  | default(omit) }}"
+      #activate_quota_on_change: 'none' #With REST, Changes to quota rules are applied automatically without requiring a quota resize operation.
+      set_quota_status:         True
+
+...

@@ -1,0 +1,88 @@
+---
+# tasks file for svm_clone_get_subset
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ s_cluster.cluster.username }}"
+      password:         "{{ s_cluster.cluster.password }}"
+      hostname:         "{{ s_cluster.cluster.hostname }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- debug:
+    msg: "Configuration to be collected from: {{ api_path_request }}"
+
+- name: Reading SVM [{{ s_cluster.svm.name }}] source info items api_path_request
+  netapp.ontap.na_ontap_rest_info:
+    <<:                 *src_auth
+    gather_subset:      "{{ config_api_paths[api].path }}"
+    fields:             "{{ config_api_paths[api].fields }}"
+    parameters:
+      svm.name:         "{{ s_cluster.svm.name }}" # must be s_cluster
+  loop: "{{ api_path_request }}"
+  loop_control:
+    loop_var: api
+  register: svm_config_info
+  no_log: "{{ no_verbose | default(false) }}"
+
+# - debug: var=svm_config_info
+
+# for ease of debugging, we will remove the uuid and _links from the results
+# this is not needed for the rest of the playbook
+# this is done to make the output more readable
+- name: Render clean ONTAP facts
+  set_fact:
+    clean_ontap_facts: "{{ svm_config_info | to_json | netapp_ps.ontap_specials.remove_keys(['uuid', '_links'])  }}"
+  no_log: "{{ no_verbose | default(false) }}"
+
+- name: Split ONTAP facts result for categories
+  set_fact:
+    svm_read_data: "{{ 
+                    svm_read_data | default({}) | combine(
+                        { cfg_item: (clean_ontap_facts.results | selectattr('api', 'equalto', cfg_item))[0].ontap_info[config_api_paths[cfg_item].path].records | default([])}
+                    )
+                    }}"
+  loop: "{{ api_path_request }}"
+  loop_control:
+    loop_var: cfg_item
+  no_log: "{{ no_verbose | default(false) }}"
+# - debug: var=api_path_request
+- debug: var=svm_read_data
+  when: not no_verbose | default(false)
+- debug: var=qchild_var
+  when: not no_verbose | default(false)
+
+
+- name: Define vars_local
+  set_fact: 
+    vars_local: "{{ lookup('template', 'master.j2') | from_yaml}}"
+  when:
+    - vars_local is not defined or not vars_local | default(False) 
+
+- name: Render SVM data from APIs - DEBUG
+  set_fact:
+    svm_collected_data_debug: "{{ lookup('template', 'locals.j2') }}"
+  when: not no_verbose | default(false)
+
+- debug: var=svm_collected_data_debug
+  when: not no_verbose | default(false)
+
+- name: Render SVM data from APIs
+  set_fact:
+    svm_collected_data: "{{ lookup('template', 'locals.j2') | from_yaml }}"
+
+- name: Define master qchild name
+  set_fact: 
+    master_qchild_name: "{{ vars_local.keys()|first }}"
+
+- name: Render new local vars from APIs
+  set_fact:
+    vars_local: "{{ vars_local | combine({master_qchild_name: svm_collected_data}, recursive=true) }}"
+  no_log: "{{ no_verbose | default(false) }}"
+
+- debug: var=vars_local
+  when: not no_verbose | default(false)
+# - fail: msg=STOP
+
+...

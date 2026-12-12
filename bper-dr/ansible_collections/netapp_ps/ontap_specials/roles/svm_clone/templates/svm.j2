@@ -1,0 +1,34 @@
+{{ mchild }}:
+  cluster:
+    name:                {{ dest_info.cluster.name }}
+    hostname:            {{ dest_info.cluster.hostname }}
+    management_ip:       {{ dest_info.cluster.management_ip }}
+  ipspace:
+    name:                {{ svm_clone_options.network.ipspace     | default(omit) }}
+  svm:
+    name:                {{ target_svm_name }}
+    source_uuid:         {{ source_svm_uuid }}
+    snapshot_policy:     'none'
+    language:            {{ svm_read_facts.language               | default(omit) }}
+    comment:             {{ svm_read_facts.comment                | default(omit) }}
+    max_volumes:         {{ svm_read_facts.max_volumes            | default(omit) }}
+    subtype:             'default'
+    ipspace:             {{ svm_read_facts.ipspace.name           | default('Default') }}
+    services:
+      nfs:
+        enabled:          {{ svm_read_facts.nfs.enabled           | default(omit) }}
+        allowed:          {{ svm_read_facts.nfs.allowed           | default(omit) }}
+      fcp:
+        enabled:          {{ svm_read_facts.fcp.enabled           | default(omit) }}
+        allowed:          {{ svm_read_facts.fcp.allowed           | default(omit) }}
+      iscsi:
+        enabled:          {{ svm_read_facts.iscsi.enabled         | default(omit) }}
+        allowed:          {{ svm_read_facts.iscsi.allowed         | default(omit) }}
+      nvme:
+        enabled:          {{ svm_read_facts.nvme.enabled          | default(omit) }}
+        allowed:          {{ svm_read_facts.nvme.allowed          | default(omit) }}
+      s3:
+        allowed:          {{ svm_read_facts.s3.allowed            | default(omit) }}
+      cifs:
+        allowed:          {{ svm_read_facts.cifs.allowed          | default(omit) }}
+

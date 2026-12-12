@@ -1,0 +1,97 @@
+SVM DR Testing Procedure
+
+Applies to
+• SVM DR
+• ONTAP 9.x
+
+Making SVM destination volumes writeable
+Note: The steps in this section as-written imply a Planned / Attended Disaster Recovery scenario, not a real
+disaster recovery scenario.
+1. Stop IO to the production SVM. The specific steps to perform this depend on the clients accessing the
+source SVM.
+2. Stop the source SVM using the vserver stop command from the production cluster. This WILL result in
+downtime for any clients still connected.
+Prod_cluster::> vserver stop -vserver Prod_SVM
+3. From the destination SVM or the destination cluster, perform a final update to ensure all data is replicated
+to the DR / destination site.
+Dest_cluster::> snapmirror update -source-path Prod_SVM: -destination-path
+Dest_SVM:
+4. Verify the final SnapMirror update has completed and the SnapMirror relationship is healthy and up-to-date.
+The "Relationship Status" should be "Idle" and the "Healthy" field should be "true".
+Dest_cluster::> snapmirror show -source-path Prod_SVM: -destination-path
+Dest_SVM:
+5. Stop scheduled transfers to the destination using the SnapMirror quiesce command.
+Dest_cluster::> snapmirror quiesce -source-path Prod_SVM: -destinationpath Dest_SVM:
+6. Make the original destination SVM writable by issuing a snapmirror break from the destination SVM or the
+destination cluster
+Dest_cluster::> snapmirror break -source-path Prod_SVM: -destination-path
+Dest_SVM:
+7. Start the destination SVM from the destination cluster.
+
+Dest_cluster::> vserver start -vserver Dest_SVM
+8. Clients can now be re-directed to the original destination / DR site which is read/write.
+Data access after disaster recovery
+• Identity Preserve True : The host does not need to mount post-failover. Network configuration and
+Protocol setting are replicated.
+• -discard-configs network : You must configure the network and protocols on the destination SVM
+for data access in the event a disaster occurs
+• Identity Preserve False : You must configure the network and protocols on the destination SVM for
+data access in the event a disaster occurs
+Reactivating the original source SVM and reversing the SnapMirror
+1. From the original source SVM or the original source cluster, create a reverse SVM DR relationship using
+the same configuration, policy, and identity-preserve setting as the original SVM DR relationship.
+Prod_cluster::> snapmirror create -source-path Dest_SVM: -destination-path
+Prod_SVM: -identity-preserve <true|false> -policy <SnapMirror_policy>
+2. Reverse the relationship (DR -> Prod)
+With the reversed relationship created, use the snapmirror resync command to establish the SVM DR in
+the reverse direction from the original source cluster.
+Prod_cluster::> snapmirror resync -source-path Dest_SVM: -destination-path
+Prod_SVM:
+Note: If needed, apply an update schedule to the reversed SVM DR relationship as needed. Applying a schedule
+will ensure the reversed relationship stays up-to-date until cutover.
+Prod_cluster::> snapmirror modify -destination-path Prod_SVM: -schedule
+pg-hourly
+
+Failing back to production / cutover
+1. CUTOVER: When the reverse resync is complete and you are ready to cutover clients back to the
+Production SVM, stop the DR SVM. This will require downtime as this WILL cause an outage.
+Dest_cluster::> vserver stop -vserver Dest_SVM
+2. With all client access stopped, perform the final update on the reversed DR -> Production SVM DR. This
+will ensure the Production SVM is fully up-to-date and identical to the DR SVM.
+Prod_cluster::> snapmirror update -source-path Dest_SVM: -destination-path
+Prod_SVM:
+3. Verify the final SnapMirror update has completed and the SnapMirror relationship is healthy and up-to-date.
+The "Relationship Status" should be "Idle" and the "Healthy" field should be "true".
+Prod_cluster::> snapmirror show -source-path Dest_SVM: -destination-path
+Prod_SVM:
+4. Run the snapmirror quiesce command to stop scheduled transfers for the reversed relationship.
+Prod_cluster::> snapmirror quiesce -source-path Dest_SVM: -destinationpath Prod_SVM:
+5. Make the Production SVM writable by running the snapmirror break command against the reversed SVM
+DR relationship. This will change the Production SVM subtype from "dp_destination" to "default" and will
+change all data volumes from type "DP" to type "RW".
+Prod_cluster::> snapmirror break -source-path Dest_SVM: -destination-path
+Prod_SVM:
+6. Verify the SnapMirror relationship is broken-off. The "Mirror State" should be "Broken-off" and the "Healthy"
+field should be "true"
+Prod_cluster::> snapmirror show -destination-path Prod_SVM:
+7. Start the Production SVM to bring the SVM into a running state for client access.
+Prod_cluster::> vserver start -vserver Prod_SVM
+With the Production SVM running, re-direct any client load back to the Production SVM as needed
+
+Re-establish Original DR
+1. With clients established back on the original source / production site, perform a resync on the original SVM
+DR relationship (production->DR)
+Dest_cluster::> snapmirror resync -source-path Prod_SVM: -destination-path
+Dest_SVM:
+2. Monitor the resync from the DR site. When complete, the "Relationship Status" should be "Idle" and the
+"Healthy" field should be "true".
+Dest_cluster::> snapmirror show -source-path Prod_SVM: -destination-path Dest_SVM:
+
+
+Clean-Up
+(wait until you have a snapshot/backup)
+Remove the reversed SVM DR relationship from both Production and DR clusters.
+1. From the Prod side, delete the reversed (DR->Production) SnapMirror relationship.
+Prod_cluster::> snapmirror delete -destination-path Prod_SVM:
+2. From the DR side, release the reversed (DR->Production) SnapMirror relationship.
+Dest_cluster::> snapmirror release -destination-path Prod_SVM:

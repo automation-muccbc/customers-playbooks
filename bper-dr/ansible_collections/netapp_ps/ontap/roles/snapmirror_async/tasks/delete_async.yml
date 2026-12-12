@@ -1,0 +1,66 @@
+---
+- name: "Role - ontap/snapmirror/delete_async"
+  when:
+    - snapmirrors | default(false)
+  block:
+  - set_fact:
+      auth: &auth
+        username: "{{ auth_rest.username | default(omit) }}"
+        password: "{{ auth_rest.password | default(omit) }}"
+        key_filepath: "{{ auth_rest.key_filepath | default(omit) }}"
+        cert_filepath: "{{ auth_rest.cert_filepath | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest: always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_snapmirrors: "{{ snapmirrors | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/snapmirrors/delete_async','snapmirrors_async',qlogdir,qlogname) }}"
+
+  - name: "Delete Snapmirror relationships async for SVM [{{ dest_cluster.svm.name }}]"  
+    netapp.ontap.na_ontap_snapmirror:
+      state:                      absent
+      source_endpoint: 
+        path:                     "{{ sm.source.svm.name + ':' + sm.source.volume.name | default('') }}"
+      destination_endpoint: 
+        path:                     "{{ sm.destination.svm.name + ':' + sm.destination.volume.name | default('') }}"
+      hostname:                   "{{ sm.destination.cluster.management_ip }}"
+      <<:                         *auth
+    register: snapmirror_result
+    async: 600
+    poll: 0
+    loop: "{{ snapmirrors }}"
+    loop_control:
+      label: "{{ sm.source.svm.name + ':' + sm.source.volume.name | default('') }} -> {{ sm.destination.svm.name + ':' + sm.destination.volume.name | default('') }}"
+      loop_var: sm
+    failed_when: 
+      - "snapmirror_result.failed and 'Process still running' not in snapmirror_result.msg"
+      - "snapmirror_result.failed and 'Another transfer is in progress' not in snapmirror_result.msg"
+
+  - name: Wait for Snapmirror Relationships removal asynchronous task to complete
+    async_status: 
+      jid: "{{ item.ansible_job_id }}"
+    register: async_snapmirror_result
+    until: async_snapmirror_result.finished
+    loop: "{{ snapmirror_result.results }}"
+    retries: 600
+    delay: 5
+  
+  - name: Check SM relationships removal is completed successfully         #Wait for all deletions to complete
+    netapp.ontap.na_ontap_rest_info:
+      <<:              *auth
+      use_python_keys: True
+      hostname:        "{{ dest_cluster.cluster.management_ip }}"
+      gather_subset: 
+        - snapmirror_info
+      fields:
+        - transfer.state
+        - healthy
+      parameters:
+        destination.svm: "{{ dest_cluster.svm.name }}"
+    register: sm_transfer_result
+    until: sm_transfer_result.ontap_info.snapmirror_relationships.num_records == 0
+    retries: 300
+    delay: 5
+
+...

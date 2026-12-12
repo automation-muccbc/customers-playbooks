@@ -1,0 +1,27 @@
+{%- if svm_read_data.audit is defined and svm_read_data.audit | length > 0 -%}
+  audit:
+    enabled:                {{ svm_read_data.audit[0].enabled                        | default(omit) }}
+    events:
+      authorization_policy: {{ svm_read_data.audit[0].events.authorization_policy    | default(omit) }}
+      cap_staging:          {{ svm_read_data.audit[0].events.cap_staging             | default(omit) }}
+      cifs_logon_logoff:    {{ svm_read_data.audit[0].events.cifs_logon_logoff       | default(omit) }}
+      file_operations:      {{ svm_read_data.audit[0].events.file_operations         | default(omit) }}
+      file_share:           {{ svm_read_data.audit[0].events.file_share              | default(omit) }}
+      security_group:       {{ svm_read_data.audit[0].events.security_group          | default(omit) }} 
+      user_account:         {{ svm_read_data.audit[0].events.user_account            | default(omit) }}
+    guarantee:              {{ svm_read_data.audit[0].guarantee                      | default(omit) }}
+    log:
+      format:               {{ svm_read_data.audit[0].log.format                     | default(omit) }}
+      retention:
+        count:              {{ svm_read_data.audit[0].log.retention.count            | default(omit) }}
+        duration:           {{ svm_read_data.audit[0].log.retention.duration if svm_read_data.audit[0].log.retention.duration != 'PT0S' else omit }}
+      rotation:
+        schedule: 
+          days:             {{ svm_read_data.audit[0].log.rotation.schedule.days     | default(omit) }}
+          hours:            {{ svm_read_data.audit[0].log.rotation.schedule.hours    | default(omit) }}
+          minutes:          {{ svm_read_data.audit[0].log.rotation.schedule.minutes  | default(omit) }}
+          months:           {{ svm_read_data.audit[0].log.rotation.schedule.months   | default(omit) }}
+          weekdays:         {{ svm_read_data.audit[0].log.rotation.schedule.weekdays | default(omit) }}
+        size:               {{ svm_read_data.audit[0].log.rotation.size              | default(omit) }}
+    log_path:               {{ svm_read_data.audit[0].log_path                       | default(omit) }}
+{% endif %}

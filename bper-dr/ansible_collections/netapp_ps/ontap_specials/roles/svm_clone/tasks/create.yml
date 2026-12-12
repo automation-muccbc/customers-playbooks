@@ -1,0 +1,312 @@
+---
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ dest_info.cluster.username }}"
+      password:         "{{ dest_info.cluster.password }}"
+      hostname:         "{{ dest_info.cluster.hostname }}"
+      validate_certs:   false
+      use_rest:         Auto
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ source_info.cluster.username }}"
+      password:         "{{ source_info.cluster.password }}"
+      hostname:         "{{ source_info.cluster.hostname }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Read SVM [{{ source_info.svm.name }}] source info item 'svm' 
+  netapp.ontap.na_ontap_rest_info:
+    <<: *src_auth
+    gather_subset:      "{{ config_api_paths[api_path_subset].path }}"
+    fields:             "{{ config_api_paths[api_path_subset].fields }}"
+    parameters:
+      name:             "{{ source_info.svm.name }}"
+  register: svm_source_info
+
+- set_fact:
+    source_svm_uuid:   "{{ svm_source_info.ontap_info[config_api_paths[api_path_subset].path].records[0].uuid }}"
+    clean_ontap_facts: "{{ svm_source_info.ontap_info[config_api_paths[api_path_subset].path] | to_json | netapp_ps.ontap_specials.remove_keys(['uuid', '_links'])  }}"
+
+- set_fact:
+    svm_read_facts: "{{ clean_ontap_facts.records[0] }}"
+
+- name: Render SVM facts
+  set_fact:
+    vars_defaults:      "{{ lookup('template', 'svm.j2')      | from_yaml }}"
+    source_svm_name:    "{{ svm_read_facts.name }}"
+
+- ansible.builtin.include_tasks: find_lif_location.yml
+  when:
+    - "'lif' in clone_config"
+    - svm_clone_options.network.ipspace is defined and svm_clone_options.network.ipspace | length > 0
+
+- name: SVM create block
+  when: 
+    - not dryrun | default(false) | bool
+  block:
+  # Create SVM
+    - ansible.builtin.include_role:
+        name: netapp_ps.ontap.svm
+      vars:
+        qtask: facts
+        qchild: "{{ mchild }}"
+    - ansible.builtin.include_role: 
+        name: netapp_ps.ontap.svm
+      vars:
+        qtask: create
+        qchild: "{{ mchild }}"
+
+
+- name: Read requested SVM configration info
+  include_role: 
+    name: netapp_ps.ontap_specials.svm_clone_get_subset
+  vars:
+    s_cluster:        "{{ source_info }}"
+    d_cluster:        "{{ dest_info }}"
+    api_path_request: "{{ clone_config }}"
+    source_svm_uuid:  "{{ source_svm_uuid }}"
+    qchild_var:       "{{ mchild }}"
+
+#- debug: var=vars_local
+# - fail: msg=stop
+
+
+# Level 0 deps
+- name: Processing dependencies level 0
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items level 0
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.0  
+
+    - name: Include roles for multi configuration items level 0
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.0
+# Level 1 deps
+- name: Processing dependencies level 1
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items level 1
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.1  
+
+    - name: Include roles for multi configuration items level 1
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.1  
+
+# Level 5 deps
+- name: Processing dependencies level 5
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items level 5
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.5 
+
+    - name: Include roles for multi configuration items level 5
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.5 
+
+# Level 10 deps
+- name: Processing dependencies level 10
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items level 10
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.10
+
+    - name: Include roles for multi configuration items level 10
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.10
+
+# Level 15 deps
+- name: Processing dependencies level 15
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items level 15
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.15  
+
+    - name: Include roles for multi configuration items level 15
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.15
+
+# Level 16 deps
+- name: Processing dependencies level 16
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items level 16
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.16
+
+    - name: Include roles for multi configuration items level 16
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.16
+
+
+- name: Create volume clones
+  when: 
+    - svm_clone_options.clone_volumes | default(false) | bool and svm_clone_options.svm_clone_destination == 'local'
+  block:
+    - debug: var=vars_local
+      when: not no_verbose | default(false)
+    - ansible.builtin.include_role: 
+        name: netapp_ps.ontap_specials.svm_clone_get_subset
+      vars:
+        s_cluster:          "{{ source_info }}"
+        d_cluster:          "{{ dest_info }}"
+        qchild_var:         "{{ mchild }}"
+        api_path_request:
+          - volclone
+    - debug: var=vars_local
+      when: not no_verbose | default(false)
+    # - fail: msg=STOP
+    - name: Task execution block
+      when: 
+        - not dryrun | default(false) | bool
+      block:
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap_specials.svm_clone_volumes
+          vars:
+            qtask: facts_multi
+            qchild: "{{ mchild }}"
+        
+        - ansible.builtin.include_role: 
+            name: netapp_ps.ontap_specials.svm_clone_volumes
+          vars:
+            qtask: clone_multi
+            qchild: "{{ mchild }}"
+            clone_options: "{{ vol_clone_options | default({}) }}"
+
+        # Level 100 deps
+        - name: Processing dependencies level 100
+          when:
+            - not dryrun | default(false) | bool
+          block:
+            - name: Include roles for singular configuration items
+              include_tasks: include_role_one.yml
+              vars:
+                qchild_var: "{{ mchild }}"
+              loop: "{{ clone_config }}"
+              loop_control:
+                loop_var: config_item
+                label: "{{ config_item }}"
+              when:
+                - config_item in singular_subset_items.100  
+
+            - name: Include roles for multi configuration items
+              include_tasks: include_role_multi.yml
+              vars:
+                qchild_var: "{{ mchild }}"
+              loop: "{{ clone_config }}"
+              loop_control:
+                loop_var: config_item
+                label: "{{ config_item }}"
+              when:
+                - config_item in multi_subset_items.100  
+
+- name: Dryrun execution block
+  block:
+    - debug: msg="Dryrun mode enabled, no changes will be made."
+    - debug: var=vars_defaults
+    - debug: var=vars_local
+    - debug: var=svm_clone_options
+    - debug: msg="Dryrun printout completed."
+    - meta: end_play
+  when: 
+    - dryrun | default(false) | bool
+...

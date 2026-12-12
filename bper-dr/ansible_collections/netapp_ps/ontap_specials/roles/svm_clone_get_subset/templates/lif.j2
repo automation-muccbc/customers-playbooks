@@ -1,0 +1,16 @@
+{% if svm_read_data.lif is defined %}
+lifs:
+{% for interface in svm_read_data.lif %}
+  - name:                  {{ interface.name }}
+    interface_type:        'ip'
+    admin_status:          {{ svm_clone_options.network.lif_state if svm_clone_options is defined else interface.enabled | netapp_ps.ontap.bool_to_status | default(omit) }}
+    node:                  {{ svm_clone_lif_node                 | default(omit) }}
+    port:                  {{ svm_clone_lif_port                 | default(omit) }}
+    subnet_name:           {{ interface.subnet.name              | default(omit) }}
+    address:               {{ interface.ip.address               | default(omit) }}
+    netmask:               {{ interface.ip.netmask               | default(omit) }}
+    is_auto_revert:        {{ interface.location.auto_revert     | default(omit) }}      
+    is_dns_update_enabled: {{ interface.ddns_enabled             | default(omit) }}
+    service_policy:        {{ interface.service_policy.name      | default('default-data-files') }}
+{% endfor %}
+{% endif %}

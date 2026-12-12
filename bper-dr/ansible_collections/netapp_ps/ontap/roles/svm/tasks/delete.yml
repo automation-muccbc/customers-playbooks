@@ -1,0 +1,601 @@
+---
+############################################
+# Delete SVM
+# To be able to remove all snapmirrors and peers
+# you must also pass the list "clusters"
+# it should be a list of dics having the 'name' and 'management_ip' of each cluster
+############################################
+- set_fact:
+    auth: &auth
+      hostname: "{{ auth_rest.hostname | default(omit) }}"
+      username: "{{ auth_rest.username | default(omit) }}"
+      password: "{{ auth_rest.password | default(omit) }}"
+      key_filepath: "{{ auth_rest.key_filepath | default(omit) }}"
+      cert_filepath: "{{ auth_rest.cert_filepath | default(omit) }}"
+      validate_certs: "{{ auth_rest.validate_certs | default(false) }}"
+      https: "{{ auth_rest.https | default(true) }}"
+      use_rest: always
+
+# since this is a delete action we need to check if the svm is there
+- name: "Search svm [{{ svm.name }}]"
+  netapp.ontap.na_ontap_rest_info:
+    gather_subset: 
+    - svm/svms
+    use_python_keys: true
+    parameters:
+      name: "{{ svm.name }}"
+    <<: *auth
+  delegate_to: localhost
+  register: svm_info
+
+- name: "Role - ontap/svm/delete"
+  delegate_to: localhost
+  when:
+    - svm_info.ontap_info.svm_svms.num_records | default(0) > 0
+    - svm.name | default(false)
+  block:
+    # logging
+    - set_fact:
+        l_cluster:    "{{ cluster    | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/svm/delete','cluster',qlogdir,qlogname) }}"
+        l_svm:        "{{ svm        | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','svm',qlogdir,qlogname) }}"
+
+    # get snapmirror relationship peers
+    - name: "Get svm peers from [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset: 
+        - svm/peers
+        use_python_keys: true
+        fields: "*"
+        parameters:
+          peer.svm.name: "{{ svm.name }}"
+        <<: *auth
+      register: peer_info
+
+    - name: "Get svm peers to [{{ svm.name }}]"
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset: 
+        - svm/peers
+        use_python_keys: true
+        fields: "*"
+        parameters:
+          svm.name: "{{ svm.name }}"
+        <<: *auth
+      register: peer_info_out
+
+    - name: "Get SM relationships from [{{ svm.name }}]"
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset: 
+        - snapmirror/relationships
+        use_python_keys: true
+        parameters:
+          source.svm.name: "{{ svm.name }}"
+        <<: *auth
+      delegate_to: localhost
+      register: sm_info_out
+
+    # merge sm_info_out into sm_info
+    - set_fact:
+        peer_list: "{{ peer_info.ontap_info.svm_peers.records + peer_info_out.ontap_info.svm_peers.records }}"
+
+    - name: Flatten remote cluster names from peer relations
+      set_fact:
+        remote_clusters: "{{ peer_list | map(attribute='peer.cluster.name') | list | unique }}"
+
+    - name: loop through remote clusters
+      include_tasks: delete_snapmirrors_on_cluster.yml
+      loop: "{{ remote_clusters }}"
+      loop_control:
+        loop_var: remote_cluster
+        label: "{{ remote_cluster }}"
+      when: 
+        - sm_info_out.ontap_info.snapmirror_relationships.num_records | default(0) > 0
+
+    # do the same on local cluster
+    - name: "Get snapmirror relations to [{{ svm.name }}]"
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset: 
+        - snapmirror/relationships
+        use_python_keys: true
+        parameters:
+          destination.svm.name: "{{ svm.name }}"
+        <<: *auth
+      register: sm_info
+
+    - name: "Remove snapmirror relations to [{{ svm.name }}]"
+      netapp.ontap.na_ontap_restit:
+        <<: *auth
+        method: delete
+        api: "snapmirror/relationships/{{ snapmirror.uuid }}"
+        query:
+          return_timeout: 30
+      loop: "{{ sm_info.ontap_info.snapmirror_relationships.records | list }}"
+      loop_control:
+        loop_var: snapmirror
+        label: "{{ snapmirror.uuid }}"
+      when:
+        - sm_info.ontap_info.snapmirror_relationships.num_records | default(0) > 0
+
+    - name: "Get all LUN mappings [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "protocols/san/lun-maps"
+        use_python_keys:            true
+        parameters: 
+          svm.name: "{{ svm.name }}"
+        <<: *auth
+      register: lun_map_info
+
+    - name: "Remove all LUN mappings [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_lun_map:
+        state:                    absent
+        vserver:                  "{{ lun_map.svm.name }}"
+        initiator_group_name:     "{{ lun_map.igroup.name }}"
+        path:                     "{{ lun_map.lun.name }}"
+        <<: *auth
+      loop_control:
+        label: "{{ lun_map.svm.name }} - {{ lun_map.igroup.name }} - {{ lun_map.lun.name }}"
+        loop_var: lun_map
+      loop:
+        "{{ lun_map_info.ontap_info.protocols_san_lun_maps.records | default([]) }}"
+      when:
+        - lun_map_info.ontap_info.protocols_san_lun_maps.num_records|int > 0  
+        - lun_map.igroup.name | default(false)
+        - lun_map.lun.name | default(false)
+        - lun_map.svm.name | default(false)  
+
+    - name: "Get all LUNs [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "storage/luns"
+        fields:
+          - "svm"
+        use_python_keys:          true
+        parameters: 
+          svm.name: "{{ svm.name }}"    
+        <<: *auth
+      register: lun_info
+
+    - name: "Remove all LUNs [{{ svm.name }}]"
+      netapp.ontap.na_ontap_lun:
+        state:                    absent
+        vserver:                  "{{ lun.svm.name }}"
+        name:                     "{{ lun.name.split('/')[-1] }}"
+        flexvol_name:             "{{ lun.name.split('/')[-2] }}"
+        <<: *auth
+      loop_control:
+        label: "{{ lun.svm.name }} - {{ lun.name }}"
+        loop_var: lun
+      loop:
+        "{{ lun_info.ontap_info.storage_luns.records }}"
+      when:
+        - lun_info.ontap_info.storage_luns.num_records|int > 0    
+        - lun.name | default(false)
+        - lun.svm.name | default(false)
+
+    - name: "Get all iGroups [{{ svm.name }}]"
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "protocols/san/igroups"
+        use_python_keys:          true
+        parameters: 
+          svm.name: "{{ svm.name }}"    
+        <<: *auth
+      register: igroup_info
+
+    - name: "Remove all iGroups [{{ svm.name }}]"
+      netapp.ontap.na_ontap_igroup:
+        state:                    absent
+        vserver:                  "{{ igroup.svm.name }}"
+        name:                     "{{ igroup.name }}"
+        <<: *auth
+      delegate_to: localhost
+      loop_control:
+        label: "{{ igroup.svm.name }} - {{ igroup.name }}"
+        loop_var: igroup
+      loop:
+        "{{ igroup_info.ontap_info.protocols_san_igroups.records }}"
+      when:
+        - igroup_info.ontap_info.protocols_san_igroups.num_records|int > 0
+        - igroup.name | default(false)
+        - igroup.svm.name | default(false)
+    
+    - name: Safe clean block
+      when:
+        - qtask_safe | default(false) | bool
+      block:
+        - name: "Get all network routes [{{ svm.name }}]" 
+          netapp.ontap.na_ontap_rest_info:
+            gather_subset:
+              - "network/ip/routes"
+            use_python_keys:            true
+            parameters: 
+              svm.name: "{{ svm.name }}"
+            fields:
+              - svm
+              - gateway
+              - destination
+            <<: *auth
+          register: route_info
+
+        - name: "Remove all routes [{{ svm.name }}]"
+          netapp.ontap.na_ontap_net_routes:
+            state:               absent
+            vserver:             "{{ rt.svm.name }}"
+            gateway:             "{{ rt.gateway }}"
+            destination:         "{{ rt.destination.address }}/{{ rt.destination.netmask }}"
+            <<: *auth
+          loop_control:
+            label: "{{ rt.destination.address }} - {{ rt.gateway }}"
+            loop_var: rt
+          loop:
+            "{{ route_info.ontap_info.network_ip_routes.records }}"
+          when:
+            - route_info.ontap_info.network_ip_routes.num_records > 0
+            - rt.gateway | default(false)
+            - rt.destination | default(false)
+            - rt.svm.name | default(false)
+
+        - name: "Get all DNS entries [{{ svm.name }}]" 
+          netapp.ontap.na_ontap_rest_info:
+            gather_subset:
+              - "name-services/dns"
+            use_python_keys:            true
+            parameters: 
+              svm.name: "{{ svm.name }}"
+            fields:
+              - svm
+              - servers
+              - domains
+            <<: *auth
+          register: dns_info
+
+        - name: "Remove DNS entries [{{ svm.name }}]"
+          netapp.ontap.na_ontap_dns:
+            state:               absent
+            vserver:             "{{ dns_item.svm.name }}"
+            nameservers:         "{{ dns_item.servers | join(',') }}"
+            domains:             "{{ dns_item.domains | join(',') }}"
+            <<: *auth
+          loop_control:
+            label: "{{ dns_item.domains }}"
+            loop_var: dns_item
+          loop:
+            "{{ dns_info.ontap_info.name_services_dns.records }}"
+          when:
+            - dns_info.ontap_info.name_services_dns.num_records > 0
+            - dns_item.servers  | default(false)
+            - dns_item.domains  | default(false)
+            - dns_item.svm.name | default(false)
+
+        - name: "Get all Export Policies [{{ svm.name }}]" 
+          netapp.ontap.na_ontap_rest_info:
+            gather_subset:
+              - "protocols/nfs/export-policies"
+            use_python_keys:            true
+            parameters: 
+              svm.name: "{{ svm.name }}"
+              name: "!default"
+            fields:
+              - svm
+              - name
+            <<: *auth
+          register: ep_info
+        
+        - name: "Remove all Export Policies [{{ svm.name }}]"
+          netapp.ontap.na_ontap_export_policy:
+            state:                    absent
+            vserver:                  "{{ ep.svm.name }}"
+            name:                     "{{ ep.name }}"
+            <<: *auth
+          loop_control:
+            label: "{{ ep.name }}"
+            loop_var: ep
+          loop:
+            "{{ ep_info.ontap_info.protocols_nfs_export_policies.records }}"
+          when:
+            - ep_info.ontap_info.protocols_nfs_export_policies.num_records > 0
+            - ep.name | default(false)
+            - ep.svm.name | default(false)
+
+        - name: "Get default Export Policy [{{ svm.name }}]" 
+          netapp.ontap.na_ontap_rest_info:
+            gather_subset:
+              - "protocols/nfs/export-policies"
+            use_python_keys:            true
+            parameters: 
+              svm.name: "{{ svm.name }}"
+              name: "default"
+            fields:
+              - svm
+              - name
+              - rules
+            <<: *auth
+          register: ep_default_info
+        
+        - name: "Remove rules from default export policy [{{ svm.name }}]"
+          netapp.ontap.na_ontap_export_policy_rule:
+            state:                    absent
+            vserver:                  "{{ ep_default_info.ontap_info.protocols_nfs_export_policies.records[0].svm.name }}"
+            name:                     "default"
+            rule_index:               "{{ ep_rule.index }}"
+            <<: *auth
+          loop_control:
+            label: "{{ ep_rule.index }}"
+            loop_var: ep_rule
+          loop:
+            "{{ ep_default_info.ontap_info.protocols_nfs_export_policies.records[0].rules | default([]) }}"
+          when:
+            - ep_default_info.ontap_info.protocols_nfs_export_policies.num_records > 0
+            - ep_default_info.ontap_info.protocols_nfs_export_policies.records[0].svm.name   | default(false)
+            - ep_rule.index      | default(false)
+        
+    - name: UNSafe clean block
+      when:
+        - not qtask_safe | default(false) | bool
+      block:
+        - name: "Get svm peers [{{ svm.name }}]"
+          netapp.ontap.na_ontap_rest_info:
+            gather_subset: 
+            - svm/peers
+            use_python_keys: true
+            parameters:
+              peer.svm.name: "{{ svm.name }}"
+            <<: *auth
+          register: peer_info
+
+        - name: "Get svm peers out [{{ svm.name }}]"
+          netapp.ontap.na_ontap_rest_info:
+            gather_subset: 
+            - svm/peers
+            use_python_keys: true
+            fields: "*"
+            parameters:
+              svm.name: "{{ svm.name }}"
+            <<: *auth
+          register: peer_info_out
+
+        - name: "Remove svm peers [{{ svm.name }}]"
+          netapp.ontap.na_ontap_restit:
+            <<: *auth
+            method: delete
+            api: "svm/peers/{{ peer.uuid }}"
+            query:
+              return_timeout: 30
+          loop: "{{ peer_info.ontap_info.svm_peers.records | list }}"
+          loop_control:
+            loop_var: peer
+            label: "{{ peer.uuid }}"
+          when:
+            - peer_info.ontap_info.svm_peers.num_records | default(0) > 0
+
+        - name: "Remove svm peers out [{{ svm.name }}]"
+          netapp.ontap.na_ontap_restit:
+            <<: *auth
+            method: delete
+            api: "svm/peers/{{ peer.uuid }}"
+            query:
+              return_timeout: 30
+          loop: "{{ peer_info_out.ontap_info.svm_peers.records | list }}"
+          loop_control:
+            loop_var: peer
+            label: "{{ peer.uuid }}"
+          when:
+            - peer_info_out.ontap_info.svm_peers.num_records | default(0) > 0 
+
+
+    - name: "Get all non-root volumes [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "storage/volumes"
+        fields:
+          - "svm"
+        parameters:
+          is_svm_root:            false
+          svm.name: "{{ svm.name }}"          
+        use_python_keys:          true
+        <<: *auth
+      register: vol_info
+
+    - name: "Get root volume [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "storage/volumes"
+        fields:
+          - "svm"
+        parameters:
+          is_svm_root:            true
+          svm.name: "{{ svm.name }}"          
+        use_python_keys:          true
+        <<: *auth
+      register: vol_root_info
+
+    - name: "Get all non-root volumes [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "storage/volumes"
+        fields:
+          - "svm"
+        parameters:
+          is_svm_root:            false
+          svm.name: "{{ svm.name }}"          
+        use_python_keys:          true
+        <<: *auth
+      register: vol_info
+
+    - name: "Delete all volumes [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_volume:
+        state:                    absent
+        name:                     "{{ volume.name }}"
+        vserver:                  "{{ volume.svm.name }}" 
+        wait_for_completion:      true
+        <<: *auth
+      loop_control:
+        label: "{{ volume.svm.name }} - {{ volume.name }}"
+        loop_var: volume
+      loop:
+        "{{ vol_info.ontap_info.storage_volumes.records }}"
+      when:
+        - vol_info.ontap_info.storage_volumes.num_records|int > 0   
+        - volume.name | default(false)
+        - volume.svm.name | default(false) 
+
+    - name: "Get SVM CIFS server [{{ svm.name }}]"
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+          - "protocols/cifs/services"
+        fields:
+          - "*"
+        use_python_keys:          true
+        parameters: 
+          svm.name: "{{ svm.name }}"
+        <<: *auth
+      register: cifs_service_info
+
+    - name: "Delete SVM CIFS server [{{ svm.name }}]"
+      netapp.ontap.na_ontap_cifs_server:
+        state:                    absent
+        name:                     "{{ cifs_server.name }}"                  
+        vserver:                  "{{ cifs_server.svm.name }}"
+        domain:                   "{{ cifs_server.ad_domain.fqdn }}"
+        ou:                       "{{ cifs_server.ad_domain.organizational_unit }}"
+        admin_user_name:          "{{ ad_username }}"
+        admin_password:           "{{ ad_password }}"
+        force: true
+        <<: *auth
+      loop:
+        "{{ cifs_service_info.ontap_info.protocols_cifs_services.records }}"
+      loop_control:
+        loop_var: cifs_server
+        label: "{{ cifs_server.svm.name }} - {{ cifs_server.name }}"
+      when:
+      - cifs_service_info.ontap_info.protocols_cifs_services.num_records|int > 0
+      - cifs_server.name | default(false)
+      - cifs_server.svm.name | default(false)
+
+    - name: "Get all SVM interfaces [{{ svm.name }}] excluding [{{ keep_lifs | default([]) | join(',') }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+        - "network/ip/interfaces"
+        fields:
+          - svm
+          - scope
+          - service_policy
+        parameters:
+          scope:         svm
+          svm.name:      "{{ svm.name }}"
+          name:          "!{{ keep_lifs | default([]) | join(',!') }}"
+        use_python_keys: true
+        <<: *auth
+      register: svm_ip_int_info_excl
+      when:
+        - qtask_safe | default(false) | bool
+        - keep_lifs | length > 0
+
+    - name: "Get all SVM interfaces [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+        - "network/ip/interfaces"
+        fields:
+          - svm
+          - scope
+          - service_policy
+        parameters:
+          scope:         svm
+          svm.name:      "{{ svm.name }}"
+        use_python_keys: true
+        <<: *auth
+      register: svm_ip_int_info
+      when:
+        - qtask_safe is not defined or not qtask_safe | default(false) | bool
+
+    - name: "Delete all SVM interfaces [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_interface:
+        state:                    absent
+        interface_name:           "{{ data_lif.name }}"
+        vserver:                  "{{ data_lif.svm.name }}"
+        <<: *auth
+      loop:
+        "{{ svm_ip_int_info.ontap_info.network_ip_interfaces.records }}"
+      loop_control:
+        loop_var: data_lif
+        label: "{{ data_lif.svm.name }} - {{ data_lif.name }}"
+      when:
+        - qtask_safe is not defined or not qtask_safe | default(false) | bool
+        - svm_ip_int_info.ontap_info.network_ip_interfaces.num_records|int > 0
+        - data_lif.name | default(false)
+        - data_lif.svm.name | default(false)
+        - data_lif.scope == "svm"
+
+    - name: "Delete all SVM interfaces [{{ svm.name }}] excluding [{{ keep_lifs | default([]) | join(',') }}]" 
+      netapp.ontap.na_ontap_interface:
+        state:                    absent
+        interface_name:           "{{ data_lif.name }}"
+        vserver:                  "{{ data_lif.svm.name }}"
+        <<: *auth
+      loop:
+        "{{ svm_ip_int_info_excl.ontap_info.network_ip_interfaces.records }}"
+      loop_control:
+        loop_var: data_lif
+        label: "{{ data_lif.svm.name }} - {{ data_lif.name }}"
+      when:
+        - qtask_safe | default(false) | bool
+        - keep_lifs  | length > 0
+        - svm_ip_int_info_excl.ontap_info.network_ip_interfaces.num_records|int > 0
+        - data_lif.name | default(false)
+        - data_lif.svm.name | default(false)
+        - data_lif.scope == "svm"
+      
+    - name: "Get all snapmirror policies [{{ svm.name }}]"
+      netapp.ontap.na_ontap_rest_info:
+        gather_subset:
+        - "snapmirror/policies"
+        fields:
+          - "name"
+          - "scope"
+          - "svm"
+        parameters:
+          scope:                  "svm"
+          svm.name: "{{ svm.name }}"
+        use_python_keys:          true
+        <<: *auth
+      register: snapmirror_policy_info
+
+    - name: "Delete all snapmirror policies [{{ svm.name }}]"    
+      netapp.ontap.na_ontap_snapmirror_policy:
+        state            : absent
+        vserver          : "{{ snapmirror_policy.svm.name }}"
+        name             : "{{ snapmirror_policy.name }}"
+        <<: *auth
+      loop:
+        "{{ snapmirror_policy_info.ontap_info.snapmirror_policies.records }}"
+      loop_control:
+        loop_var: snapmirror_policy
+        label: "{{ snapmirror_policy.svm.name }} - {{ snapmirror_policy.name }}"
+      when:
+        - snapmirror_policy_info.ontap_info.snapmirror_policies.num_records|int > 0
+        - snapmirror_policy.name | default(false)
+        - snapmirror_policy.svm.name | default(false)
+        - snapmirror_policy.scope == "svm"
+
+    
+    - debug: var=qtask_safe
+    - name: "Delete root volume [{{ svm.name }}]" 
+      netapp.ontap.na_ontap_volume:
+        state:                    absent
+        name:                     "{{ vol_root_info.ontap_info.storage_volumes.records[0].name }}"
+        vserver:                  "{{ vol_root_info.ontap_info.storage_volumes.records[0].svm.name }}" 
+        wait_for_completion:      true
+        <<: *auth
+      when:
+        - not qtask_safe | bool
+
+    - name: "Delete svm [{{ svm.name }}]"
+      netapp.ontap.na_ontap_svm:
+        state:                    absent
+        name:                     "{{ svm.name }}"
+        <<: *auth
+      retries: 3
+      delay: 10
+      when:
+        - not qtask_safe | bool
+  

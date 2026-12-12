@@ -1,0 +1,37 @@
+---
+- ansible.builtin.assert:
+    that:
+      - svm_cloning_opts.svm_clone_destination is defined
+    msg: "svm_cloning_opts.svm_clone_destination must be defined"
+    quiet: true
+  when: 
+    - qtask == 'create'
+
+- ansible.builtin.assert:
+    that:
+      - svm_cloning_opts.clone_volumes is defined
+    msg: "svm_cloning_opts.clone_volumes must be defined"
+    quiet: true
+  when: 
+    - qtask == 'create' and svm_cloning_opts.svm_clone_destination | lower == 'local'
+
+- ansible.builtin.assert:
+    that:
+      - svm_cloning_opts.svm_clone_destination in ['remote', 'local']
+    msg: "svm_clone_destination must be either 'remote' or 'local'."
+    quiet: true
+  when: 
+    - qtask == 'create'
+
+# Check we don't ask to clone volumes with FlexClone when SVM is to be created on another cluster
+# - ansible.builtin.assert:
+#     that:
+#       - svm_cloning_opts.clone_volumes | bool == false
+#     msg: "Cloning volumes with FlexClone is not supported when SVM is to be created on another cluster. Check Ansible role svm_clone_options values"
+#     quiet: true
+#   when:
+#     - qtask == 'create' 
+#     - svm_cloning_opts.svm_clone_destination | lower == 'remote'
+  
+- ansible.builtin.include_tasks: "{{ qtask }}.yml"
+...

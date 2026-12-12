@@ -1,0 +1,13 @@
+---
+# unfortunately, ansible doesn't allow looping roles
+# so we have a local tasks "create_one" which includes facts & create of the qos_policy_group role
+# hence we can create multiple qos_policy_groups in a loop
+
+# - debug: var=qtask_child
+
+- name: Create multiple qos_policy_groups
+  include_tasks: "create_one.yml" 
+  loop_control:
+    loop_var: qos_policy_group_item
+    label: "Creating qos_policy_group {{ qos_policy_group_item.name }}"
+  loop: "{{ qos_policy_groups }}"

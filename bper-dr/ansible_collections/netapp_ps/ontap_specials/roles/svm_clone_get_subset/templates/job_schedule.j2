@@ -1,0 +1,17 @@
+{% if svm_read_data.job_schedule is defined %}
+job_schedule:
+{% for jsched in svm_read_data.job_schedule %}
+{% if jsched.scope == 'svm' %}
+  - name:        {{ jsched.name }}
+    type:        {{ jsched.type     | default(omit) }}
+    scope:       {{ jsched.scope    | default(omit) }}
+    interval:    {{ jsched.interval | default(omit) }}
+    cron:
+      minutes:   {{ jsched.cron.minutes  | default(omit) }}
+      hours:     {{ jsched.cron.hours    | default(omit) }}
+      days:      {{ jsched.cron.days     | default(omit) }}
+      months:    {{ jsched.cron.months   | default(omit) }}
+      weekdays:  {{ jsched.cron.weekdays | default(omit) }}
+{% endif %}
+{% endfor %}
+{% endif %}

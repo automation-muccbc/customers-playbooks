@@ -1,0 +1,75 @@
+---
+- name: "SVMDR: failover and failback"
+  hosts: localhost
+  become: false
+  gather_facts: false
+  collections:
+    - customer.bper
+    - netapp.ontap
+  connection: local
+  environment:
+    http_proxy: ""       # disable proxy
+    https_proxy: ""      
+  vars_files:
+    - "vars/customer/bper/defaults.yml"
+    # all in one inventory file
+    - "vars/customer/bper/inventory.yml"
+  vars:
+    qlogname: "svmdr_{{ input_operation }}.bper"   # log file name prefix
+    qlogdir:  "{{ vars['playbook_dir'] }}/logs"    # log file directory
+
+  tasks:
+    # Setup credential facts
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: credentials
+
+    # Validate input variables
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: svmdr_input_validation
+
+    # Collect SVMDR destination information
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: svmdr_info
+    
+    # SVMDR pre-flight checks - general
+    - ansible.builtin.include_role:
+        name: customer.bper.logic
+      vars:
+        qtask: svmdr_00_preflight_checks
+
+    # SVMDR pre-flight checks
+    - ansible.builtin.include_role:
+        name: customer.bper.logic
+      vars:
+        qtask: "svmdr_00_preflight_check_{{ input_operation }}"
+        svmdr_compliant: true
+    
+    # TODO: move to logic role and die there
+    - name: Dryrun
+      when:
+        - input_dryrun is defined
+        - input_dryrun | bool
+      block:
+        - name: Dryrun execution
+          ansible.builtin.debug:
+            msg: "Dryrun mode enabled. No changes will be made."
+        - debug: var=svmdr
+        - meta: end_play
+
+    # Execute operation for SVMDR
+    - ansible.builtin.include_role:
+        name: netapp_ps.ontap_specials.svmdr_ops
+      vars:
+        qtask: "{{ input_operation }}"
+    
+    - name: Report
+      debug:
+        msg: "SVMDR operation {{ input_operation }} completed successfully."
+      when: not input_dryrun | default(false) | bool
+...

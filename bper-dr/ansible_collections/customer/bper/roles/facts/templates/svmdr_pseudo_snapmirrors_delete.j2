@@ -1,0 +1,40 @@
+svmdr_pseudo:
+    snapmirrors:
+    {%+ for vol in vars_local.svmdr_pseudo.volumes +%}
+        - source:
+            volume:
+                name:          {{ vol.name }}
+            cluster:
+                name:          {{ vars_local.svmdr_pseudo.source.cluster.name }}
+                management_ip: {{ vars_local.svmdr_pseudo.source.cluster.management_ip }}
+                hostname:      {{ vars_local.svmdr_pseudo.source.cluster.hostname }}
+            svm:
+                name:          {{ vars_local.svmdr_pseudo.source.svm.name }}
+          destination:
+            volume:
+                name:          {{ vol.name }}
+            cluster:
+                name:          {{ vars_local.svmdr_pseudo.destination.cluster.name }}
+                management_ip: {{ vars_local.svmdr_pseudo.destination.cluster.management_ip }}
+                hostname:      {{ vars_local.svmdr_pseudo.destination.cluster.hostname }}
+            svm:
+                name:          {{ vars_local.svmdr_pseudo.destination.svm.name }}
+        - source:
+            volume:
+                name:          {{ vol.name }}
+            cluster:
+                name:          {{ vars_local.svmdr_pseudo.destination.cluster.name }}
+                management_ip: {{ vars_local.svmdr_pseudo.destination.cluster.management_ip }}
+                hostname:      {{ vars_local.svmdr_pseudo.destination.cluster.hostname }}
+            svm:
+                name:          {{ vars_local.svmdr_pseudo.destination.svm.name }}
+          destination:
+            volume:
+                name:          {{ vol.name }}
+            cluster:
+                name:          {{ vars_local.svmdr_pseudo.source.cluster.name }}
+                management_ip: {{ vars_local.svmdr_pseudo.source.cluster.management_ip }}
+                hostname:      {{ vars_local.svmdr_pseudo.source.cluster.hostname }}
+            svm:
+                name:          {{ vars_local.svmdr_pseudo.source.svm.name }}
+      {% endfor %}

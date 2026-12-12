@@ -1,0 +1,24 @@
+svmdr_pseudo:
+  volumes:
+{% for vol in volumes_info.ontap_info.storage_volumes.records %}
+{% if vol.snaplock.type in ['non_snaplock','enterprise'] %}
+  - name:                         {{ vol.name                           | default(omit) }}
+    size:                         {{ (vol.size / 1024 / 1024)  | round  | int }}
+    snaplock:
+      type:                       {{ vol.snaplock.type                  | default(omit) }}
+    junction_path:                {{ vol.nas.path                       | default(omit) }}
+    wait_for_completion: true
+    space_guarantee:              'none'
+    language:                     c.utf_8
+    snapshot_policy:
+      name:                       'none'
+    volume_efficiency:
+        enable_inline_compression: true
+        enable_compression:        true
+        policy:                    '-'
+    type:                          'dp'
+    size_unit:                     'mb'
+    threshold_volume_count_node:   480
+    threshold_volume_count:        180
+{% endif %}
+{% endfor %}

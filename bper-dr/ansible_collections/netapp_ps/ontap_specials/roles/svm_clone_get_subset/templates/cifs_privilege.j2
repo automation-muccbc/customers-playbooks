@@ -1,0 +1,7 @@
+{%- if svm_read_data.cifs_privilege is defined -%}
+cifs_privileges:
+{% for cifs_user in svm_read_data.cifs_privilege %}
+  - name:             '{{ 'BUILTIN' if cifs_user.name.split('\\')[0] == 'BUILTIN' else cifs_user.name.split('\\')[0] if cifs_user.name.split('\\')[0] != svm_read_data.cifs[0].name else svm_clone_options.cifs.name }}\{{ cifs_user.name.split('\\')[-1] }}'
+    privileges:        {{ cifs_user.privileges | default([]) }}
+{% endfor %}
+{% endif %}

@@ -1,0 +1,34 @@
+---
+- name : "Role ontap/volume/mount"
+  when:
+      - svm.name | default(false)
+      - volume.name | default(false)
+      - volume.junction_path is defined and not (volume.junction_path | default('') == '/')
+  block:
+  - name: Setting up credentials details
+    ansible.builtin.set_fact:
+      auth: &auth
+        hostname: "{{ auth_rest.hostname | default(omit) }}"
+        username: "{{ auth_rest.username | default(omit) }}"
+        password: "{{ auth_rest.password | default(omit) }}"
+        key_filepath: "{{ auth_rest.key_filepath | default(omit) }}"
+        cert_filepath: "{{ auth_rest.cert_filepath | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest: always
+    no_log: true
+
+  # logging
+  - name: Setting up logging facility
+    ansible.builtin.set_fact:
+      l_cluster: "{{ cluster | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/volume/mount','cluster',qlogdir,qlogname) }}"
+      l_svm:     "{{ svm     | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','svm',qlogdir,qlogname) }}"
+      l_volume:  "{{ volume  | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','volume',qlogdir,qlogname) }}"
+
+  - name: Mount volume [{{ volume.name }}]
+    netapp.ontap.na_ontap_volume:
+      <<:              *auth
+      state:           present
+      vserver:         "{{ svm.name }}"    
+      name:            "{{ volume.name }}"
+      junction_path:   "{{ volume.junction_path        | default(omit) }}"
+...

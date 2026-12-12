@@ -1,0 +1,110 @@
+---
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ dest_info.cluster.username }}"
+      password:         "{{ dest_info.cluster.password }}"
+      hostname:         "{{ dest_info.cluster.hostname }}"
+      validate_certs:   false
+      use_rest:         Auto
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ source_info.cluster.username }}"
+      password:         "{{ source_info.cluster.password }}"
+      hostname:         "{{ source_info.cluster.hostname }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Read SVM info
+  netapp.ontap.na_ontap_rest_info:
+    <<: *dest_auth
+    gather_subset:      "{{ config_api_paths[api_path_subset].path }}"
+    fields:             "{{ config_api_paths[api_path_subset].fields }}"
+    parameters:
+      name:             "{{ dest_info.svm.name }}"
+  register: svm_source_info
+
+- ansible.builtin.assert:
+    that: 
+      - svm_source_info.ontap_info[config_api_paths[api_path_subset].path].num_records > 0
+    fail_msg: "No SVM found for {{ dest_info.svm.name }} on cluster {{ dest_info.cluster.name }}"
+
+- set_fact:
+    source_svm_uuid:   "{{ svm_source_info.ontap_info[config_api_paths[api_path_subset].path].records[0].uuid }}"
+    clean_ontap_facts: "{{ svm_source_info.ontap_info[config_api_paths[api_path_subset].path] | to_json | netapp_ps.ontap_specials.remove_keys(['uuid', '_links'])  }}"
+
+- set_fact:
+    svm_read_facts: "{{ clean_ontap_facts.records[0] }}"
+
+- name: Render SVM facts
+  set_fact:
+    vars_defaults:      "{{ lookup('template', 'svm.j2')      | from_yaml }}"
+    source_svm_name:    "{{ svm_read_facts.name }}"
+
+- ansible.builtin.include_role: 
+    name: netapp_ps.ontap_specials.svm_clone_get_subset
+  vars:
+    s_cluster:        "{{ dest_info }}"
+    qchild_var:       "{{ mchild }}"
+    api_path_request:
+      - volume
+
+- ansible.builtin.include_role: 
+    name: netapp_ps.ontap_specials.svm_clone_get_subset
+  vars:
+    s_cluster:          "{{ dest_info }}"
+    qchild_var:         "{{ mchild }}"
+    api_path_request:
+      - vclone
+
+- name: Dryrun execution block
+  block:
+    - debug: msg="Dryrun mode enabled, no changes will be made."
+    - debug: var=vars_defaults
+    - debug: var=vars_local
+    - debug: msg="Dryrun printout completed."
+    - meta: end_play
+  when: 
+    - dryrun | default(false) | bool
+
+- ansible.builtin.include_role:
+    name: netapp_ps.ontap_specials.svm_clone_volumes
+  vars:
+    qtask: facts_delete_multi
+    qchild: "{{ mchild }}"
+
+- ansible.builtin.include_role: 
+    name: netapp_ps.ontap_specials.svm_clone_volumes
+  vars:
+    qtask: delete_multi
+    qchild: "{{ mchild }}"
+
+- ansible.builtin.include_role:
+    name: netapp_ps.ontap.volume
+  vars:
+    qtask: facts_multi
+    qchild: "{{ mchild }}"
+
+- ansible.builtin.include_role: 
+    name: netapp_ps.ontap.volume
+  vars:
+    qtask: delete_multi
+    qchild: "{{ mchild }}"
+
+- ansible.builtin.include_role:
+    name: netapp_ps.ontap.svm
+  vars:
+    qtask: facts
+    qchild: "{{ mchild }}"
+- ansible.builtin.include_role: 
+    name: netapp_ps.ontap.svm
+  vars:
+    keep_lifs: "{{ keep_lif_names | default([]) }}"
+    qtask_safe: "{{ qtask_option.safe_clean | default(false) | bool }}"
+    qtask: delete
+    qchild: "{{ mchild }}"
+...

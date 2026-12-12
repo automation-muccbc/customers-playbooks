@@ -1,0 +1,32 @@
+---
+- debug: var=svmdr.snapmirror
+- name: Failover preflight Snapmirror status check
+  ansible.builtin.assert:
+    that:
+      - svmdr.snapmirror.state                 == "snapmirrored"
+      - svmdr.snapmirror.healthy | bool        # is True
+    msg: "Preflight check failed. Check SVMDR SnapMirror state. Exiting."
+    quiet: true
+
+- name: Failover preflight SVMDR SVMs status check
+  ansible.builtin.assert:
+    that:
+      - svmdr.snapmirror.destination.svm.state == "stopped"
+      - svmdr.snapmirror.source.svm.state      == "running"
+    msg: "Preflight check failed. Check SVMDR source and destination SVM status. Exiting."
+    quiet: true
+
+- name: Preflight Snapmirror Identity Preservation status check
+  ansible.builtin.assert:
+    that:
+      - svmdr.snapmirror.identity_preservation in ['full', 'exclude_network_config', 'exclude_network_and_protocol_config']
+    msg: "Preflight check failed. Check SVMDR destination SVM status and SnapMirror state."
+    quiet: true
+  when:
+    - svmdr_compliant is defined
+    - svmdr_compliant | bool
+    - svmdr.snapmirror.identity_preservation is defined
+  
+- ansible.builtin.debug:
+    msg: "Preflight checks passed. Proceeding with SVMDR failover operation."
+...

@@ -1,0 +1,14 @@
+---
+# unfortunately, ansible doesn't allow looping roles
+# so we have a local tasks "create_one" which includes facts & create of the cifs_local_user role
+# hence we can create multiple cifs_priv_item in a loop
+
+# - debug: var=qtask_child
+
+- name: Create multiple CIFS user privileges
+  include_tasks: "create_one.yml" 
+  loop_control:
+    loop_var: cifs_priv_item
+    label: "Creating privileges for CIFS user {{ cifs_priv_item.name }}"
+  loop: "{{ cifs_privileges }}"
+...

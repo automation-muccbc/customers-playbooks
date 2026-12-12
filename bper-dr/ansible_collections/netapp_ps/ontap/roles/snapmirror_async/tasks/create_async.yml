@@ -1,0 +1,111 @@
+---
+- name: "Role - ontap/snapmirror/create_async"
+  when:
+    - snapmirrors | default(false)
+  block:
+  - set_fact:
+      auth: &auth
+        username: "{{ auth_rest.username | default(omit) }}"
+        password: "{{ auth_rest.password | default(omit) }}"
+        key_filepath: "{{ auth_rest.key_filepath | default(omit) }}"
+        cert_filepath: "{{ auth_rest.cert_filepath | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest: always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_snapmirrors: "{{ snapmirrors | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/snapmirrors/create_async','snapmirrors_async',qlogdir,qlogname) }}"
+
+  - name: "Create Snapmirrors async for SVM [{{ svm.name }}]"  
+    netapp.ontap.na_ontap_snapmirror:
+      state:                      present
+      source_endpoint: 
+        path:                     "{{ sm.source.svm.name + ':' + sm.source.volume.name | default('') }}"
+      destination_endpoint: 
+        path:                     "{{ sm.destination.svm.name + ':' + sm.destination.volume.name | default('') }}"
+      schedule:                   "{{ sm.schedule              | default(omit) }}"
+      policy:                     "{{ sm.policy                | default(omit) }}"
+      max_transfer_rate:          "{{ sm.max_transfer_rate     | default(omit) }}"
+      hostname:                   "{{ sm.destination.cluster.management_ip }}"
+      initialize:                  True
+      transferring_time_out:      600
+      <<:                         *auth
+    register: snapmirror_result
+    async: 600
+    poll: 0
+    loop: "{{ snapmirrors }}"
+    loop_control:
+      label: "{{ sm.source.svm.name }}:{{ sm.source.volume.name | default('') }} -> {{ sm.destination.svm.name }}:{{ sm.destination.volume.name | default('') }}"
+      loop_var: sm
+    failed_when: 
+      - "snapmirror_result.failed and 'Process still running' not in snapmirror_result.msg"
+      - "snapmirror_result.failed and 'Another transfer is in progress' not in snapmirror_result.msg"
+
+  - name: Wait for Snapmirror creation & initialize asynchronous task to complete
+    async_status: 
+      jid: "{{ item.ansible_job_id }}"
+    register: async_snapmirror_result
+    until: async_snapmirror_result.finished
+    loop: "{{ snapmirror_result.results }}"
+    retries: 600
+    delay: 5
+    
+  - name: Check transfer on create is completed successfully         #Wait for transfer to complete
+    netapp.ontap.na_ontap_rest_info:
+      <<:              *auth
+      use_python_keys: True
+      hostname:        "{{ dest_cluster.cluster.management_ip }}"
+      gather_subset: 
+        - snapmirror_info
+      fields:
+        - transfer.state
+        - healthy
+      parameters:
+        destination.svm: "{{ dest_cluster.svm.name }}"
+    register: sm_transfer_result_debug
+
+  - debug: var=sm_transfer_result_debug
+
+  - name: Wait for transfer to begin         #Wait for transfer to begin: if at least 1 transfer has started
+    netapp.ontap.na_ontap_rest_info:
+      <<:              *auth
+      use_python_keys: True
+      hostname:        "{{ dest_cluster.cluster.management_ip }}"
+      gather_subset: 
+        - snapmirror_info
+      fields:
+        - transfer.state
+      parameters:
+        destination.svm: "{{ dest_cluster.svm.name }}"
+    register: sm_transfer_begin_result
+    until: sm_transfer_begin_result.ontap_info.snapmirror_relationships.records[0].transfer is defined
+    retries: 300
+    delay: 2
+
+  - name: Check transfers on create is completed successfully         #Wait for all transfers to complete
+    netapp.ontap.na_ontap_rest_info:
+      <<:              *auth
+      use_python_keys: True
+      hostname:        "{{ dest_cluster.cluster.management_ip }}"
+      gather_subset: 
+        - snapmirror_info
+      fields:
+        - transfer.state
+        - healthy
+      parameters:
+        #destination.svm: "{{ snapmirrors | selectattr('destination.svm.name') | map(attribute='destination.svm.name') | list | unique | join(',') }}"
+        destination.svm: "{{ dest_cluster.svm.name }}"
+    register: sm_transfer_result
+    until: sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique == ['success']
+    retries: 300
+    delay: 5
+
+  - name: Snapmirror health check   # whether all transfers are healthy after transfer is completed
+    ansible.builtin.assert:
+      that:
+        - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy') | unique == [true]
+      msg: "Snapmirror relationship is not healthy. Please check the Snapmirror status on the destination SVM {{ dest_cluster.svm.name }}."
+      quiet: true
+
+...

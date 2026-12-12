@@ -1,0 +1,19 @@
+---
+- name: Preflight check cleanup
+  ansible.builtin.assert:
+    that:
+      - svmdr.snapmirror.has_reverse_sm is defined
+      - svmdr.snapmirror.has_reverse_sm | bool == false
+    msg: "Nothing to clean up. No reverse SnapMirror relationship found."
+    quiet: true
+
+- name: Preflight check cleanup
+  ansible.builtin.assert:
+    that:
+      - svmdr.snapmirror.has_reverse_sm is defined
+      - svmdr.snapmirror.has_reverse_sm | lower in ["broken_off"]
+    msg: "Reverse SnapMirror is in unexpected state. Expected: broken_off, found: {{ svmdr.snapmirror.has_reverse_sm }}."
+    quiet: true
+  when: svmdr.snapmirror.has_reverse_sm is not false
+
+...

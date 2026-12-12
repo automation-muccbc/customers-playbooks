@@ -1,0 +1,190 @@
+---
+- name: "Role - svm_clone_volumes/clone"
+  when: 
+    - volclone.source_svm    | default(false)
+    - volclone.source_volume | default(false)
+  block:
+  - set_fact:
+      auth: &auth
+        hostname:       "{{ auth_rest.hostname       | default(omit) }}"
+        username:       "{{ auth_rest.username       | default(omit) }}"
+        password:       "{{ auth_rest.password       | default(omit) }}"
+        key_filepath:   "{{ auth_rest.key_filepath   | default(omit) }}"
+        cert_filepath:  "{{ auth_rest.cert_filepath  | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest:       always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_cluster:     "{{ cluster   | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('svm_clone_volumes','cluster',qlogdir,qlogname) }}"
+      l_volclone:    "{{ volclone  | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','volclone',qlogdir,qlogname) }}"
+  
+    # delete clones if they already exist
+  - name: Delete clone if exists [{{ volclone.source_svm }}:{{ volclone.source_volume }} -> {{ volclone.destination_svm }}:{{ volclone.destination_volume }}] 
+    netapp.ontap.na_ontap_volume:
+      <<:              *auth
+      state:           absent
+      vserver:         "{{ volclone.destination_svm }}"
+      name:            "{{ volclone.destination_volume }}"
+
+  - name: Collect parent snapshot for parent volume [{{ volclone.source_volume }}]
+    when:
+      - volclone.source_type | lower == 'dp'
+    block:
+      - name: Get last snapshot for parent DP volume [{{ volclone.source_volume }}]
+        netapp.ontap.na_ontap_rest_info:
+          <<:                 *auth
+          use_python_keys:    True
+          gather_subset:
+            - "storage/volumes/snapshots"
+          owning_resource:
+            svm_name:        "{{ volclone.source_svm }}"
+            volume_name:     "{{ volclone.source_volume }}"
+          fields:
+            - name
+            - create_time
+          parameters:
+            order_by:  "create_time"
+            max_records: 2
+        register: parent_snapshots_info
+      
+      - ansible.builtin.set_fact:
+          parent_snapshot: "{{ parent_snapshots_info.ontap_info.storage_volumes_snapshots.records | map(attribute='name') | list | last }}"
+      - debug: var=parent_snapshot
+
+  - debug: 
+      msg: "Source volume Snaplock type: {{ volclone.snaplock_type }}"
+  
+  - name: Clone volume block - Snaplock volume type
+    when:
+      - volclone.snaplock_type != 'non_snaplock'
+      - vol_clone_options.vol_options.snaplock.type is defined and vol_clone_options.vol_options.snaplock.type == 'non_snaplock'
+    block:
+      - name: "Clone volume [{{ volclone.source_volume }} -> {{ volclone.destination_volume }}] Snaplock type {{ volclone.snaplock_type }} -> non_snaplock"
+        netapp.ontap.na_ontap_restit:
+          <<:                  *auth
+          api:                 /storage/volumes
+          method:              POST
+          body:
+            name:              "{{ volclone.destination_volume }}"
+            svm.name:          "{{ volclone.destination_svm }}"
+            guarantee:
+              type:            'none'
+            clone:
+              parent_svm:      "{{ volclone.source_svm }}"
+              parent_volume:   "{{ volclone.source_volume }}"
+              parent_snapshot: "{{ parent_snapshot | default(omit) }}"
+              is_flexclone:    true
+            snaplock: 
+              type:          'non_snaplock'
+        register: clone_create_info_sl
+  
+      - name: Wait for cloned volume {{ volclone.destination_volume }} to come online
+        netapp.ontap.na_ontap_rest_info:
+          gather_subset:
+            - "storage/volumes"
+          fields:
+            - svm
+            - name
+            - state
+          parameters:
+            name:          "{{ volclone.destination_volume }}"
+            is_svm_root:   false
+            svm.name:      "{{ svm.name }}"          
+          use_python_keys: true
+          <<: *auth
+        register: clone_info_sl
+        until: clone_info_sl.ontap_info.storage_volumes.records[0].state is defined and clone_info_sl.ontap_info.storage_volumes.records[0].state == 'online'
+        retries: 30
+        delay: 2
+        when: not clone_create_info_sl.failed | bool
+      
+  - name: Clone volume block - non-Snaplock volume type
+    when:
+      - volclone.snaplock_type is defined and volclone.snaplock_type == 'non_snaplock'
+    block:
+      - name: Clone volume [{{ volclone.source_volume }} -> {{ volclone.destination_volume }}] non_snaplock -> non_snaplock
+        netapp.ontap.na_ontap_volume_clone:
+          <<:              *auth
+          state:           present
+          vserver:         "{{ volclone.destination_svm }}"
+          name:            "{{ volclone.destination_volume }}"
+          parent_vserver:  "{{ volclone.source_svm }}"
+          parent_volume:   "{{ volclone.source_volume }}"
+          parent_snapshot: "{{ parent_snapshot                     | default(omit) }}"
+          volume_type:     "{{ vol_clone_options.vol_options.type  | default('rw') }}"
+          split:           "{{ vol_clone_options.vol_options.split | default(True) }}"
+          #space_reserve:   'none'        # no REST API support
+        register: clone_create_info_nonsl
+      
+      - name: Wait for cloned volume {{ volclone.destination_volume }} to come online
+        netapp.ontap.na_ontap_rest_info:
+          gather_subset:
+            - "storage/volumes"
+          fields:
+            - svm
+            - name
+            - state
+          parameters:
+            name:          "{{ volclone.destination_volume }}"
+            is_svm_root:   false
+            svm.name:      "{{ svm.name }}"          
+          use_python_keys: true
+          <<: *auth
+        register: clone_info_nonsl
+        until: clone_info_nonsl.ontap_info.storage_volumes.records[0].state is defined and clone_info_nonsl.ontap_info.storage_volumes.records[0].state == 'online'
+        retries: 30
+        delay: 2
+        when: not clone_create_info_nonsl.failed | bool
+
+  - name: Set Export Policy for cloned volumes
+    netapp.ontap.na_ontap_volume:
+      <<:              *auth
+      state:           present
+      vserver:         "{{ volclone.destination_svm }}"
+      name:            "{{ volclone.destination_volume }}"
+      export_policy:   "{{ volclone.export_policy       | default(omit) }}"
+    when:
+      - volclone.export_policy is defined and vol_clone_options.set_export_policy | default(false) | bool
+  
+  - name: Set Snapshot Policy for cloned volumes
+    netapp.ontap.na_ontap_volume:
+      <<:                *auth
+      state:             present
+      vserver:           "{{ volclone.destination_svm }}"
+      name:              "{{ volclone.destination_volume }}"
+      snapshot_policy:   "{{ volclone.snapshot_policy       | default(omit) }}"
+    when:
+      - volclone.snapshot_policy is defined and vol_clone_options.set_snapshot_policy | default(false) | bool
+  
+  # set snapshot autodelete / no rest support
+  - name: Set volume snapshot autodelete [{{ volclone.destination_volume }}]
+    netapp.ontap.na_ontap_rest_cli:
+      command: 'snapshot/autodelete'
+      verb: 'PATCH'
+      params: 
+        volume:  '{{ volclone.destination_volume }}'
+        vserver: '{{ volclone.destination_svm }}'
+      body: 
+        enabled:                 "{{ volclone.snapshot_autodelete.enabled                 | default(omit) }}"
+        commitment:              "{{ volclone.snapshot_autodelete.commitment              | default(omit) }}"
+        defer_delete:            "{{ volclone.snapshot_autodelete.defer_delete            | default(omit) }}"
+        delete_order:            "{{ volclone.snapshot_autodelete.delete_order            | default(omit) }}"
+        defer_delete_prefix:     "{{ volclone.snapshot_autodelete.defer_delete_prefix     | default(omit) }}"
+        target_free_space:       "{{ volclone.snapshot_autodelete.target_free_space       | default(omit) }}"
+        trigger:                 "{{ volclone.snapshot_autodelete.trigger                 | default(omit) }}"
+      <<: *auth
+    when: 
+    - volclone.snapshot_autodelete is defined
+  
+  - name: Mount cloned volume [{{ volclone.destination_volume }}]
+    netapp.ontap.na_ontap_volume:
+      <<:              *auth
+      state:           present
+      vserver:         "{{ volclone.destination_svm }}"
+      name:            "{{ volclone.destination_volume }}"
+      junction_path:   "{{ volclone.junction_path        | default(omit) }}"
+    when:
+      - volclone.junction_path is defined and not (volclone.junction_path | default('') == '/')
+...

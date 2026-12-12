@@ -1,0 +1,4 @@
+---
+- include_tasks: delete_facts.yml
+- include_tasks: delete.yml
+...

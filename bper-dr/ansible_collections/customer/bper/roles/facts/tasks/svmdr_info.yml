@@ -1,0 +1,156 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Read SVM source info [{{ input_prod_svm }}]
+  netapp.ontap.na_ontap_rest_info:
+    <<: *src_auth
+    use_python_keys:    True
+    gather_subset:
+      - vserver_info
+    fields:
+      - name
+    parameters:
+      name:             "{{ input_prod_svm }}"
+  register: svm_source_info
+
+- ansible.builtin.assert:
+    that:
+      - svm_source_info.ontap_info.svm_svms.records | length > 0
+    msg: "SVM source not found for SVM '{{ input_prod_svm }}' on cluster '{{ input_prod_cluster }}'."
+    quiet: true
+
+- name: Collect SVMDR destination Snapmirror information from source cluster [{{ input_prod_cluster.split('.')[0] }}] 
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - destination
+    parameters:
+      source.path: "{{ input_prod_svm }}:"
+      list_destinations_only: True
+  register: sm_destination_info
+
+- name: Collect SVMDR source SVM [{{ input_prod_svm }}] state
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - vserver_info
+    fields:
+      - state
+    parameters:
+      name: "{{ input_prod_svm }}"
+  register: vserver_source_info
+
+- name: Assert SM destination information
+  ansible.builtin.assert:
+    that:
+      - sm_destination_info.ontap_info.snapmirror_relationships.num_records > 0
+    fail_msg: "No SVMDR relationships found for source SVM {{ input_prod_svm }} on cluster {{ input_prod_cluster.split('.')[0] }}. Exiting."
+
+- name: Set SVMDR facts
+  ansible.builtin.set_fact:
+    svmdr:
+      snapmirror:
+        destination:
+          cluster:
+            name:          "{{ sm_destination_info.ontap_info.snapmirror_relationships.records[0].destination.cluster.name }}"
+            management_ip: "{{ inventory.hosts[sm_destination_info.ontap_info.snapmirror_relationships.records[0].destination.cluster.name.split('.')[0]]['cluster_mgmt'] }}"
+          svm:     
+            path:          "{{ sm_destination_info.ontap_info.snapmirror_relationships.records[0].destination.path }}"
+            name:          "{{ sm_destination_info.ontap_info.snapmirror_relationships.records[0].destination.path[:-1] }}"
+        source:
+          cluster:
+            name:          "{{ input_prod_cluster.split('.')[0] }}"
+            management_ip: "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt']  }}"
+          svm:
+            name:          "{{ input_prod_svm }}"
+            path:          "{{ input_prod_svm }}:"
+            state:         "{{ vserver_source_info.ontap_info.svm_svms.records[0].state }}"
+  when: sm_destination_info.ontap_info.snapmirror_relationships.num_records > 0
+
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[svmdr.snapmirror.destination.cluster.name.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Auto
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Collect SVMDR destination SVM [{{ svmdr.snapmirror.destination.svm.name }}] state
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - vserver_info
+    fields:
+      - state
+    parameters:
+      name: "{{ svmdr.snapmirror.destination.svm.name }}"
+  register: vserver_destination_info
+
+- name: Collect SVMDR Snapmirror information from destination cluster [{{ svmdr.snapmirror.destination.cluster.name }}]
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - state
+      - healthy
+      - identity_preservation
+      - policy.name
+      - svmdr_volumes
+      # - source     # when combined with identity_preservation - not returned, bug?
+      - destination
+    parameters:
+      destination.path: "{{ svmdr.snapmirror.destination.svm.path }}"
+  register: sm_info
+
+# Reverse SM relatioship check and collection
+- name: Collect SVMDR reversed SM information
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - state
+    parameters:
+      source.path:      "{{ svmdr.snapmirror.destination.svm.path }}"
+      destination.path: "{{ svmdr.snapmirror.source.svm.path }}"
+  register: sm_reversed_info
+
+- name: Set destination SVMDR status information
+  ansible.builtin.set_fact:
+    svmdr_update:
+      snapmirror:
+        destination:
+          svm:     
+            state:             "{{ vserver_destination_info.ontap_info.svm_svms.records[0].state }}"
+            volumes:           "{{ sm_info.ontap_info.snapmirror_relationships.records[0].svmdr_volumes }}"
+        state:                 "{{ sm_info.ontap_info.snapmirror_relationships.records[0].state }}"
+        healthy:               "{{ sm_info.ontap_info.snapmirror_relationships.records[0].healthy }}"
+        identity_preservation: "{{ sm_info.ontap_info.snapmirror_relationships.records[0].identity_preservation }}"
+        policy:
+          name:          "{{ sm_info.ontap_info.snapmirror_relationships.records[0].policy.name }}"
+        has_reverse_sm:  "{{ sm_reversed_info.ontap_info.snapmirror_relationships.records[0].state if sm_reversed_info.ontap_info.snapmirror_relationships.num_records > 0 else False }}"
+  when: sm_info.ontap_info.snapmirror_relationships.num_records > 0
+
+- name: Merging logic found facts with svmdr facts
+  ansible.builtin.set_fact:
+    svmdr: "{{ svmdr | default({}) | combine(svmdr_update, recursive=true)}}"
+
+...

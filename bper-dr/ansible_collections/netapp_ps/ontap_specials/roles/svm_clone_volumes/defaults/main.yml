@@ -1,0 +1,12 @@
+---
+# defaults file for svm_clone_volumes
+vol_clone_options:
+  set_export_policy: yes
+  set_snapshot_policy: yes
+  vol_options:
+    type: 'rw'
+    space_guarantee: 'none'
+    split: false
+    #source_snapshot: 'hourly.2025-04-23_1805' # optional
+    snaplock:
+      clone_mode: 'exclude_slc'   # ['exclude_slc','reduce_if_slc']

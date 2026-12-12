@@ -1,0 +1,334 @@
+---
+# defaults file for svm_clone
+vars_templates:
+vars_overrides:
+vars_defaults:
+
+# Priority/order bins
+# key = subset apply order
+# value = list of items to apply
+singular_subset_items:
+  0: # no dependencies of other objects
+    - iscsi
+  1:  [] # dependency level 1
+  5:  [] # dependency level 5
+  10:  # dependency level 10
+    - nfs
+    - cifs
+  15:  # dependency level 15
+    - fpolicy
+  16: [] # dependency level 16
+  100: # dependency level 100 (depends on cloned volumes)
+    - audit
+
+multi_subset_items:
+  0: # no dependencies of other objects
+    - dns
+    - route
+    - export_policy
+    - name_mapping
+    - job_schedule
+    - snapmirror_policy
+    - lif
+  1: # dependency level 1
+    - snapshot_policy
+  5: # dependency level 5
+    - volume
+  10:  # dependency level 10
+    - cifs_local_group
+    - unix_group
+  15:  # dependency level 15
+    - cifs_local_user
+    - unix_user
+  16: # dependency level 16
+    - cifs_privilege
+  100: # dependency level 100 (depends on cloned volumes and cifs if mapping win-unix)
+    - cifs_share    # depends on cifs and volumes
+    - quota_rule
+    - qtree    
+
+
+config_api_paths:
+  svm:
+      path: "svm/svms"
+      fields:
+      - name
+      - uuid
+      - subtype
+      - iscsi.enabled
+      - iscsi.allowed
+      - nfs.enabled
+      - nfs.allowed
+      - cifs.enabled
+      - cifs.allowed
+      - fcp.enabled
+      - fcp.allowed
+      - ndmp.allowed
+      - nvme.enabled
+      - nvme.allowed
+      - language
+      - ipspace.name
+      - snapshot_policy.name
+      - aggregates
+      - anti_ransomware_default_volume_state
+      - is_space_enforcement_logical
+  volume:
+      path: "storage/volumes"
+      fields:
+      - name
+      - is_svm_root
+      - clone     # dict
+  qtree:
+      path: "storage/qtrees"
+      fields:
+      - name
+      - nas.path
+      - volume.name
+      - security_style
+      - unix_permissions
+      - group.name
+      - user.name
+      - export_policy.name
+
+  export_policy:
+      path: "protocols/nfs/export-policies"
+      fields:
+      - name
+      - rules #dict
+  nfs:
+      path: "protocols/nfs/services"
+      fields:
+      - enabled
+      - protocol
+      - showmount_enabled
+      - vstorage_enabled
+      - auth_sys_extended_groups_enabled
+      - extended_groups_limit 
+      - file_session_io_grouping_count 
+      - qtree.export_enabled
+      - qtree.validate_export
+      - rquota_enabled
+      - root.skip_write_permission_check 
+      - root.ignore_nt_acl 
+      - credential_cache           #dict
+      - file_session_io_grouping_duration 
+      - access_cache_config #dict
+      - transport.tcp_enabled
+      - transport.udp_enabled
+      - transport.rdma_enabled
+      - transport.tcp_max_transfer_size 
+      - protocol.v4_session_slot_reply_cache_size 
+      - protocol.v4_id_domain
+      - protocol.v3_enabled
+      - protocol.v4_grace_seconds 
+      - protocol.v4_lease_seconds 
+      - protocol.v4_64bit_identifiers_enabled 
+      - protocol.v3_64bit_identifiers_enabled 
+      - protocol.v42_features      #dict
+      - protocol.v40_features      #dict
+      - protocol.v3_features       #dict
+      - protocol.v41_features      #dict
+      - protocol.v4_session_slots 
+      - protocol.v4_fsid_change 
+      - protocol.v41_enabled
+      - protocol.v40_enabled
+      - protocol_access_rules      #dict
+      - security                   #dict
+      - windows                    #dict
+      - exports.name_service_lookup_protocol 
+      - exports.netgroup_trust_any_nsswitch_no_match 
+
+  iscsi:
+      path: "protocols/san/iscsi/services"
+      fields:
+        - target.alias
+        - target.name
+  cifs:
+      path: "protocols/cifs/services"
+      fields:
+        - name
+        - enabled
+        - ad_domain.organizational_unit
+        - ad_domain.fqdn
+        - netbios.aliases
+        - netbios.enabled
+        - netbios.wins_servers
+        - security.session_security
+        - security.use_start_tls
+        - security.smb_encryption
+        - security.smb_signing
+        - security.try_ldap_channel_binding
+        - security.restrict_anonymous
+        - security.lm_compatibility_level
+        - security.ldap_referral_enabled
+        - security.kdc_encryption
+        - default_unix_user
+        - security.encrypt_dc_connection
+        - security.aes_netlogon_enabled
+        - security.use_ldaps 
+        - group_policy_object_enabled 
+  cifs_privilege:     ################ TODO
+      path: "protocols/cifs/users-and-groups/privileges"
+      fields:
+        - name
+        - privileges
+  cifs_share:
+      path: "protocols/cifs/shares"
+      fields:
+        - max_connections_per_share 
+        - access_based_enumeration
+        - unix_symlink
+        - dir_umask 
+        - attribute_cache 
+        - file_umask 
+        - acls                  #dict
+        - browsable
+        - home_directory
+        - allow_unencrypted_access
+        - oplocks
+        - no_strict_security 
+        - force_group_for_create 
+        - volume.name
+        - change_notify
+        - name
+        - path
+        - encryption
+        - vscan_profile 
+        - offline_files 
+        - comment
+        - show_snapshot 
+        - show_previous_versions
+        - continuously_available
+        - namespace_caching
+  cifs_local_user:
+      path: "protocols/cifs/local-users"
+      fields:
+        - name
+        - full_name
+        - account_disabled
+        - description
+        - membership      #list of dicts
+  cifs_local_group:
+      path: "protocols/cifs/local-groups"
+      fields:
+        - name
+        - description
+        - members         #list of dicts
+  name_mapping:
+      path: "name-services/name-mappings"
+      fields:
+        - direction
+        - pattern
+        - index
+        - client_match
+        - replacement
+  unix_group:
+      path: "name-services/unix-groups"
+      fields:
+        - name
+        - id
+        - users
+  unix_user:
+      path: "name-services/unix-users"
+      fields:
+        - name
+        - id
+        - primary_gid
+        - full_name
+  dns:
+      path: "name-services/dns"
+      fields:
+        - servers
+        - domains
+  route:
+      path: "network/ip/routes"
+      fields:
+        - gateway
+        - destination.address
+        - destination.netmask
+        - destination.family
+        - metric
+  volclone:             # source volumes for cloning
+      path: "storage/volumes"
+      fields:
+        - name
+        - uuid
+        - type
+        - nas.path
+        - nas.export_policy.name
+        - snapshot_policy.name
+        - snaplock.type
+        - space.snapshot
+        - clone         # dict
+  vclone:               # volume clones existing on destination SVM
+      path: "storage/volumes"
+      fields:
+        - name
+        - clone         # dict
+        - snaplock.type
+  snapmirror_policy:
+      path: "snapmirror/policies"
+      fields:
+        - name
+        - create_snapshot_on_source 
+        - network_compression_enabled
+        - retention      #dict
+        - rpo
+        - sync_common_snapshot_schedule.name
+        - copy_latest_source_snapshot 
+        - sync_type
+        - comment
+        - transfer_schedule.name
+        - throttle
+        - type
+        - copy_all_source_snapshots
+  snapshot_policy:
+      path: "storage/snapshot-policies"
+      fields:
+        - name
+        - copies   # list of dicts
+        - enabled
+        - comment
+  lif:
+      path: "network/ip/interfaces"
+      fields:
+        - name
+        - ip.address
+        - ip.netmask
+        - ipspace
+        - subnet.name
+        - service_policy.name
+        - enabled
+        - location    # dict
+        - ddns_enabled
+        - services    # list
+  quota_rule:
+      path: "storage/quota/rules"
+      fields:
+        - '**'
+  fpolicy:
+      path: "protocols/fpolicy"
+      fields:
+        - policies          # list of dicts
+        - events            # list of dicts
+        - engines           # list of dicts
+        - persistent_stores # list of dicts
+  audit:
+      path: "protocols/audit"
+      fields:
+        - enabled
+        - log_path
+        - guarantee
+        - log               # dict
+        - events            # dict
+  job_schedule:
+      path: "cluster/schedules"
+      fields:
+        - name
+        - cron # dict
+        - type
+        - svm.name
+        - scope
+        - interval
+
+...

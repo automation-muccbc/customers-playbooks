@@ -1,0 +1,28 @@
+##########################################################################
+#
+# - Joint Inventory both BPER and NetApp lab
+# 
+#
+# 
+# Alexey Mikhaylov
+# NetApp Deutschland GmbH
+# Professional Services 2024
+##########################################################################
+---
+inventory: 
+  hosts:
+    fas9000-cse:
+      cluster_mgmt: 192.168.78.22
+    fas9000-moa:
+      cluster_mgmt: 192.168.68.53
+    fas9500-bgc:
+      cluster_mgmt: 192.168.140.7
+    trinidad:
+      cluster_mgmt: 10.65.59.220
+    jamaica:
+      cluster_mgmt: 10.65.59.210
+    antigua:
+      cluster_mgmt: 10.65.59.180
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+...
