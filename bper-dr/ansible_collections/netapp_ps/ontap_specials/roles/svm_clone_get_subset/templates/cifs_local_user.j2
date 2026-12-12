@@ -1,0 +1,11 @@
+{%- if svm_read_data.cifs_local_user is defined -%}
+cifs_local_user:
+{% for cifs_user in svm_read_data.cifs_local_user %}
+  - name:             '{{ 'BUILTIN' if cifs_user.name.split('\\')[0] == 'BUILTIN' else cifs_user.name.split('\\')[0] if cifs_user.name.split('\\')[0] != svm_read_data.cifs[0].name else svm_clone_options.cifs.name }}\{{ cifs_user.name.split('\\')[-1] }}'
+    full_name:        '{{ cifs_user.full_name        | default(omit) }}'
+    account_disabled:  {{ cifs_user.account_disabled | default(omit) }}
+    description:      '{{ cifs_user.description      | default(omit) }}'
+    membership:        {{ cifs_user.membership       | map(attribute='name') | list | default([]) if cifs_user.membership is defined else omit }}
+    password:         'test123456_SECR3t'
+{% endfor %}
+{% endif %}

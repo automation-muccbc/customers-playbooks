@@ -1,0 +1,5 @@
+---
+## Naming facts
+- name: Merge Extravars
+  ansible.builtin.set_fact:
+    quota_rules: "{{ 'quota_rules' | netapp_ps.maf.merge_lists(v=vars_local,required_keys=['volume'],c=qtask_child) }}"

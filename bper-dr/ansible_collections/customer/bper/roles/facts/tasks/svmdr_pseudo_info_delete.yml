@@ -1,0 +1,125 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ ontap_username }}"
+      password:         "{{ ontap_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Auto
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Render SVM clone info
+  ansible.builtin.set_fact:
+    vars_local:
+      svmdr_pseudo:
+        source:
+          cluster:
+            name:          "{{ input_prod_cluster.split('.')[0] }}"
+            hostname:      "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            management_ip: "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            username:      "{{ ontap_username }}"
+            password:      "{{ ontap_password }}"
+          svm:
+            name:          "{{ input_prod_svm }}"
+        destination:
+          cluster:
+            name:          "{{ input_dr_cluster.split('.')[0] }}"
+            hostname:      "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            management_ip: "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            username:      "{{ ontap_username }}"
+            password:      "{{ ontap_password }}"
+          svm:
+            name:          "{{ input_dr_svm }}"
+        vserver_peer:
+          - svm:
+              name:       "{{ input_dr_svm }}"
+            cluster:
+              name:       "{{ input_dr_cluster.split('.')[0] }}"
+              hostname:   "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+              management_ip: "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+          - svm:
+              name:       "{{ input_prod_svm }}"
+            cluster:
+              name:       "{{ input_prod_cluster.split('.')[0] }}"
+              hostname:   "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+              management_ip: "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            
+- name: Read SVM destination info
+  netapp.ontap.na_ontap_rest_info:
+    <<: *dest_auth
+    use_python_keys:    True
+    gather_subset:
+      - vserver_info
+    fields:
+      - name
+    parameters:
+      name:             "{{ input_dr_svm }}"
+  register: svm_dest_info
+
+- ansible.builtin.assert:
+    that:
+      - svm_dest_info.ontap_info.svm_svms.records | length > 0
+    msg: "SVM source not found for SVM '{{ input_dr_svm }}' on cluster '{{ input_dr_cluster }}'."
+    quiet: true
+
+- name: Read SVM source info
+  netapp.ontap.na_ontap_rest_info:
+    <<: *src_auth
+    use_python_keys:    True
+    gather_subset:
+      - vserver_info
+    fields:
+      - name
+    parameters:
+      name:             "{{ input_prod_svm }}"
+  register: svm_source_info
+
+- ansible.builtin.assert:
+    that:
+      - svm_source_info.ontap_info.svm_svms.records | length > 0
+    msg: "SVM source not found for SVM '{{ input_prod_svm }}' on cluster '{{ input_prod_cluster }}'."
+    quiet: true
+
+
+- name: Get volumes
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - volume_info
+    fields:
+      - name
+      - size
+      - snaplock.type
+    parameters:
+      svm.name: "{{ input_prod_svm }}"
+      is_svm_root: false
+  register: volumes_info
+
+- name: Render source volumes list for removal
+  ansible.builtin.set_fact:
+    vars_local_vols: "{{ lookup('template', 'svmdr_pseudo_volumes.j2') | from_yaml }}"
+
+- name: Merging logic found facts with vars_local
+  ansible.builtin.set_fact:
+    vars_local: "{{ vars_local | default({}) | combine(vars_local_vols, recursive=true)}}"
+
+- name: Render Snapmirrors list for removal
+  ansible.builtin.set_fact:
+    vars_local_snapmirrors: "{{ lookup('template', 'svmdr_pseudo_snapmirrors_delete.j2') | from_yaml }}"
+
+- name: Merging logic found facts with vars_local
+  ansible.builtin.set_fact:
+    vars_local: "{{ vars_local | default({}) | combine(vars_local_snapmirrors, recursive=true)}}"
+...

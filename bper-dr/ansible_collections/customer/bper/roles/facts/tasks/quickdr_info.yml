@@ -1,0 +1,51 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set QuickDR information
+  ansible.builtin.set_fact:
+    quickdr:
+      source:
+        cluster:
+          username:       "{{ ontap_username }}"
+          password:       "{{ ontap_password }}"
+          name:           "{{ input_prod_cluster.split('.')[0] }}"
+          hostname:       "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+          management_ip:  "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+        svm:
+          name:           "{{ input_prod_svm }}"
+      destination:
+        cluster:   # same cluster as QuickDr can only local vol clone
+          username:       "{{ ontap_username }}"
+          password:       "{{ ontap_password }}"
+          name:           "{{ input_prod_cluster.split('.')[0] }}"
+          hostname:       "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+          management_ip:  "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+        svm:
+          name:         "{{ input_dr_svm }}"
+
+- name: Read SVM source info
+  netapp.ontap.na_ontap_rest_info:
+    <<: *src_auth
+    use_python_keys:    True
+    gather_subset:
+      - vserver_info
+    fields:
+      - name
+    parameters:
+      name:             "{{ quickdr.source.svm.name }}"
+  register: svm_source_info
+
+- ansible.builtin.assert:
+    that:
+      - svm_source_info.ontap_info.svm_svms.records | length > 0
+    msg: "SVM source not found for SVM '{{ quickdr.source.svm.name }}' on cluster '{{ quickdr.source.cluster.name }}'."
+    quiet: true
+...

@@ -1,0 +1,150 @@
+---
+- name: "QuickDR: SVM and volumes clone"
+  hosts: localhost
+  become: false
+  gather_facts: false
+  collections:
+    - customer.bper
+    - netapp_ps.ontap_specials
+    - netapp_ps.ontap
+    - netapp_ps.maf
+  connection: local
+  environment:
+    http_proxy: ""       # disable proxy
+    https_proxy: ""      
+  vars_files:
+    - "vars/customer/bper/defaults.yml"
+    # all in one inventory file
+    - "vars/customer/bper/inventory.yml"
+  vars:
+    qlogname: "quickdr_vol_svm_clone_{{ input_operation }}.bper"                # log file name prefix
+    qlogdir:  "{{ vars['playbook_dir'] }}/logs"                               # log file directory
+    master_child: "quickdr"
+    
+    # Cloning features definitions
+    svm_cloning_opts:
+      svm_clone_destination: 'local'    # 'local' or 'remote'
+      clone_volumes:         True       # deps: export_policy must be present in clone_config
+      cifs:
+        name:                "{{ input_cifs_name }}"
+      network:
+        lif_state:           'down'                 # 'up' or 'down'
+        lif_port:            "{{ dr_lif_port   | default (omit) }}"
+        ipspace:             "{{ input_ipspace | default ('Default') }}"
+      svm:
+        admin_state:         'started'  # 'started' or 'stopped'
+    vol_cloning_opts:
+      vol_options:
+        type:              'rw'
+        space_guarantee:   'none'
+        split:             false
+        snaplock:
+          type:            'non_snaplock'
+          clone_mode:      'exclude_slc'   # ['exclude_slc','reduce_if_slc'] TODO
+    svm_clone_config:
+      - dns
+      - route
+      - export_policy
+      - nfs
+      - name_mapping
+      - unix_group
+      - unix_user
+      - job_schedule
+      - snapshot_policy
+      - snapmirror_policy
+      - qtree
+      - quota_rule     # has dependency on volumes and win/unix users
+      #- iscsi
+      - audit          # has dependency on cloned volumes, clone_volumes must be True
+      # - fpolicy        # has dependency on cifs if cifs is enabled
+      # - lif            # has dependency on cifs
+      
+      # - cifs
+      # - cifs_share
+      # - cifs_local_user
+      # - cifs_local_group
+      # - cifs_privilege  # has dependency on cifs data
+      
+
+  tasks:
+    # Setup credential facts
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: credentials
+
+    # Validate input variables
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: quickdr_input_validation
+
+    - ansible.builtin.include_role:
+        name: customer.bper.facts
+      vars:
+        qtask: quickdr_info
+
+    # QuickDR pre-flight checks - general
+    - ansible.builtin.include_role:
+        name: customer.bper.logic
+      vars:
+        qtask: "quickdr_00_preflight_check_{{ input_operation }}"
+    # - debug: var=quickdr
+
+    - name: Read data and create SVM
+      when: 
+        - input_operation == 'create'
+      include_role: 
+        name: netapp_ps.ontap_specials.svm_clone
+      vars:
+        qtask:             create
+        dryrun:            "{{ input_dryrun | default (false) }}"
+        source_info:       "{{ quickdr.source }}"
+        dest_info:         "{{ quickdr.destination }}"
+        target_svm_name:   "{{ quickdr.destination.svm.name }}"
+        api_path_subset:   svm
+        mchild:            "{{ master_child }}"
+        nolog: false
+        svm_clone_options: "{{ svm_cloning_opts | default({}) }}"                  
+        vol_clone_options: "{{ vol_cloning_opts | default({}) }}"
+        clone_config:      "{{ svm_clone_config }}"
+    
+    - name: Read data and delete SVM with clones
+      when: 
+        - input_operation == 'clean'
+      include_role: 
+        name: netapp_ps.ontap_specials.svm_clone
+      vars:
+        qtask:            delete
+        dryrun:           "{{ input_dryrun | default (false) }}"
+        source_info:      "{{ quickdr.source }}"
+        dest_info:        "{{ quickdr.destination }}"
+        target_svm_name:  "{{ quickdr.destination.svm.name }}"
+        api_path_subset:  svm
+        mchild:           "{{ master_child }}"
+        nolog: false
+
+    - name: Read data and clean SVM configration
+      when: 
+        - input_operation == 'safe_clean'
+      include_role: 
+        name: netapp_ps.ontap_specials.svm_clone
+      vars:
+        qtask:            delete
+        qtask_option:
+          safe_clean:     True
+        dryrun:           "{{ input_dryrun | default (false) }}"
+        source_info:      "{{ quickdr.source }}"
+        dest_info:        "{{ quickdr.destination }}"
+        target_svm_name:  "{{ quickdr.destination.svm.name }}"
+        api_path_subset:  svm
+        mchild:           "{{ master_child }}"
+        keep_lif_names:   ['*AUX*']
+        nolog: false
+    
+    - name: Report
+      debug:
+        msg: "QuickDR operation {{ input_operation }} completed successfully."
+      when: not input_dryrun | default(false) | bool
+        
+...

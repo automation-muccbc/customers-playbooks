@@ -1,0 +1,35 @@
+##########################################################################
+#
+# - Role pre-req checks
+# - Will fail if not compliant options found
+# 
+#
+# 
+# Alexey Mikhaylov
+# NetApp Deutschland GmbH
+# Professional Services 2024
+##########################################################################
+---
+- name: Validate all input params are provided
+  ansible.builtin.assert:
+    that:
+      - input_prod_cluster is defined
+      - input_prod_svm     is defined
+      - input_operation    is defined
+      - input_prod_cluster | trim != ''
+      - input_prod_svm     | trim != ''
+      - input_operation    | trim != ''
+      - input_operation in ['failover', 'failback', 'cleanup']
+    msg: "Input data is missing. Cannot continue."
+    quiet: true
+
+
+- name: Validate logging parameters
+  ansible.builtin.assert:
+    msg:
+      - "Log folder is not set! qlogdir: {{ qlogdir | default('') }}"
+    that:
+      - qlogdir is defined
+    quiet: true
+
+...

@@ -1,0 +1,10 @@
+- name: Set connection details destination
+  ansible.builtin.set_fact:
+    src_auth:           &dst_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+

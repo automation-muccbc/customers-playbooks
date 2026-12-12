@@ -1,0 +1,48 @@
+##########################################################################
+#
+# - Role pre-req checks
+# - Will fail if not compliant options found
+# 
+#
+# 
+# Alexey Mikhaylov
+# NetApp Deutschland GmbH
+# Professional Services 2024
+##########################################################################
+---
+- name: Validate all input params are provided
+  ansible.builtin.assert:
+    that:
+      - input_prod_cluster is defined
+      - input_prod_svm     is defined
+      - input_operation    is defined
+      - input_dr_svm       is defined
+      - input_ipspace      is defined
+      - input_cifs_name    is defined
+      - input_prod_cluster | trim != ''
+      - input_prod_svm     | trim != ''
+      - input_operation    | trim != ''
+      - input_dr_svm       | trim != ''
+      - input_ipspace      | trim != ''
+      - input_cifs_name    | trim != ''
+      - input_operation in ['create', 'clean', 'safe_clean' ]
+    msg: "Input data is missing or malformed. Cannot continue."
+    quiet: true
+
+
+- name: Validate logging parameters
+  ansible.builtin.assert:
+    msg:
+      - "Log folder variable is not set! qlogdir: {{ qlogdir | default('') }}"
+    that:
+      - qlogdir is defined
+    quiet: true
+
+- name: Validate input parameters
+  ansible.builtin.assert:
+    that:
+      - input_dr_svm != input_prod_svm
+    msg: "Source and destination SVMs must be different! input_dr_svm: {{ input_dr_svm }}, input_prod_svm: {{ input_prod_svm }}"
+    quiet: true
+
+...

@@ -1,0 +1,12 @@
+vclone:
+{% for clone in svm_read_data.vclone %}
+{% if clone.clone.is_flexclone | default(True) | bool %}
+  - source_svm:           {{ clone.clone.parent_svm.name }}
+    destination_svm:      {{ clone.svm.name }}
+    source_volume:        {{ clone.clone.parent_volume.name }}
+    destination_volume:   {{ clone.name }}
+    junction_path:        {{ clone.nas.path           | default(omit) }}
+    snaplock_type:        {{ clone.snaplock.type      | default(omit) }}
+    is_clone:             {{ clone.clone.is_flexclone | default(False) }}
+{% endif %}
+{% endfor %}

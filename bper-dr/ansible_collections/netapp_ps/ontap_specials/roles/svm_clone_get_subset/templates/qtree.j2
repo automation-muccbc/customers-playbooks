@@ -1,0 +1,12 @@
+{%- if svm_read_data.qtree is defined +%}
+qtrees:
+{%+ for qt in svm_read_data.qtree +%}
+  - name:              {{ qt.name  }}
+    flexvol_name:      {{ qt.volume.name }}
+    export_policy:     {{ qt.export_policy.name  | default(omit) }}
+    security_style:    {{ qt.security_style      | default(omit) }}
+    unix_permissions:  {{ qt.unix_permissions    | default(omit) }}
+    unix_group:        {{ qt.group.name          | default(omit) }}
+    unix_user:         {{ qt.user.name           | default(omit) }}
+{% endfor %}
+{% endif %}

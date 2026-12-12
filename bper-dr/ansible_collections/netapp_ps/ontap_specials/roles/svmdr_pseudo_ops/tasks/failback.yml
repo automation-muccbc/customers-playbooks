@@ -1,0 +1,356 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ svmdr_pseudo.source.cluster.username }}"
+      password:         "{{ svmdr_pseudo.source.cluster.password }}"
+      hostname:         "{{ svmdr_pseudo.source.cluster.management_ip }}"
+      validate_certs:   false
+      use_rest:         Always
+      https:            true
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ svmdr_pseudo.destination.cluster.username }}"
+      password:         "{{ svmdr_pseudo.destination.cluster.password }}"
+      hostname:         "{{ svmdr_pseudo.destination.cluster.management_ip }}"
+      validate_certs:   false
+      use_rest:         Always
+      https:            true
+  no_log: "{{ nolog | default(true) }}"
+
+- debug: var=svmdr_pseudo.snapmirrors
+############# Re-activation
+# Snapmirror Failback tasks STEP 1
+- name: Reactivation block
+  block:
+    - name: Reactivation - Create reverse resync Snapmirror Relationships [{{ svmdr_pseudo.destination.svm.name }} --> {{ svmdr_pseudo.source.svm.name }}]
+      netapp.ontap.na_ontap_snapmirror:
+        <<:                    *src_auth
+        state:                 present
+        policy:                "{{ sm_policy }}"
+        source_endpoint:
+          path:                "{{ sm_item.destination.path }}"
+        destination_endpoint:
+          path:                "{{ sm_item.source.path }}"
+        transferring_time_out: 600
+        # relationship_state:    active
+      register: sm_fb_resync_create_res
+      async: 600
+      poll: 0
+      loop: "{{ svmdr_pseudo.snapmirrors }}"
+      loop_control:
+        label: "{{ sm_item.source.path }} -> {{ sm_item.destination.path }}"
+        loop_var: sm_item
+      failed_when: 
+        - "sm_fb_resync_create_res.failed and 'snapmirror data are transferring' in sm_fb_resync_create_res.msg"
+        - "sm_fb_resync_create_res.failed and 'Process still running' not in sm_fb_resync_create_res.msg"
+        - "sm_fb_resync_create_res.failed and 'Another transfer is in progress' not in sm_fb_resync_create_res.msg"
+    
+    - name: Check for SM resync relationships created successfully [STEP 1]
+      netapp.ontap.na_ontap_rest_info:
+        <<:              *src_auth
+        use_python_keys: True
+        gather_subset: 
+          - snapmirror_info
+        fields:
+          - transfer.state
+          - healthy
+          - state
+        parameters:
+          destination.svm: "{{ svmdr_pseudo.source.svm.name }}"
+      register: sm_transfer_result
+      until: 
+        - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('state')          | map(attribute='state')          | unique == ['broken_off']
+      retries: "{{ sm_state_retries | default(100) }}"
+      delay:   "{{ sm_state_delay   | default(5) }}"
+
+    - name: Reactivation - Perform Resync Snapmirror Relationships [{{ svmdr_pseudo.destination.svm.name }} --> {{ svmdr_pseudo.source.svm.name }}]
+      netapp.ontap.na_ontap_snapmirror:
+        <<:                    *src_auth
+        state:                 present
+        policy:                "{{ sm_policy }}"
+        source_endpoint:
+          path:                "{{ sm_item.destination.path }}"
+        destination_endpoint:
+          path:                "{{ sm_item.source.path }}"
+        transferring_time_out: 600
+        relationship_state:    active
+      register: sm_fb_resync_create_res
+      async: 600
+      poll: 0
+      loop: "{{ svmdr_pseudo.snapmirrors }}"
+      loop_control:
+        label: "{{ sm_item.source.path }} -> {{ sm_item.destination.path }}"
+        loop_var: sm_item
+
+    - name: Check for resync transfer to complete successfully [STEP 1]
+      netapp.ontap.na_ontap_rest_info:
+        <<:              *src_auth
+        use_python_keys: True
+        gather_subset: 
+          - snapmirror_info
+        fields:
+          - transfer.state
+          - healthy
+          - state
+        parameters:
+          destination.svm: "{{ svmdr_pseudo.source.svm.name }}"
+      register: sm_transfer_result
+      until: 
+        - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique == ['success']
+        - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('state')          | map(attribute='state')          | unique == ['snapmirrored']
+      retries: "{{ sm_state_retries | default(100) }}"
+      delay:   "{{ sm_state_delay   | default(5) }}"
+
+    - name: Snapmirror health check
+      ansible.builtin.assert:
+        that:
+          - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy') | unique == [true]
+        msg: "Snapmirror relationship is not healthy. Please check the Snapmirror status on the destination SVM {{ svmdr_pseudo.destination.svm.name }}."
+        quiet: true
+
+
+############ CUTOVER
+
+
+############## RENAME DR CIFS SERVER to PROD name
+- ansible.builtin.include_tasks: fb_rename_dest_cifs.yml
+  when: 
+    - not skip_cifs_rename | default(false)
+    - svmdr_pseudo.source.cifs.name != '' and svmdr_pseudo.destination.cifs.name != ''
+
+############## STOPPING DR SVM
+
+- name: Stopping DR SVM [{{ svmdr_pseudo.destination.svm.name }}]
+  netapp.ontap.na_ontap_svm:
+    <<:                *dest_auth
+    state:             present
+    admin_state:       stopped
+    name:              "{{ svmdr_pseudo.destination.svm.name }}"
+
+# Snapmirror Failback tasks STEP 2
+- name: Snapmirror update
+  netapp.ontap.na_ontap_snapmirror:
+    <<:                *src_auth
+    state:             present
+    update:            true
+    source_endpoint:
+      path:            "{{ sm_item.destination.path }}"
+    destination_endpoint:
+      path:            "{{ sm_item.source.path }}"
+  register: sm_fb_cutover_update_res
+  async: 600
+  poll: 0
+  loop: "{{ svmdr_pseudo.snapmirrors }}"
+  loop_control:
+    label: "{{ sm_item.source.path }} -> {{ sm_item.destination.path }}"
+    loop_var: sm_item
+  failed_when: 
+      - "sm_fb_cutover_update_res.failed and 'snapmirror data are transferring' in sm_fb_cutover_update_res.msg"
+      - "sm_fb_cutover_update_res.failed and 'Process still running' not in sm_fb_cutover_update_res.msg"
+      - "sm_fb_cutover_update_res.failed and 'Another transfer is in progress' not in sm_fb_cutover_update_res.msg"
+
+- name: Wait for update transfer to complete [STEP 2]
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+      - state
+    parameters:
+      destination.svm: "{{ svmdr_pseudo.source.svm.name }}"
+  register: sm_transfer_result
+  until: 
+    - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique == ['success']
+    - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('state')          | map(attribute='state')          | unique == ['snapmirrored']
+  retries: "{{ sm_state_retries | default(100) }}"
+  delay:   "{{ sm_state_delay   | default(5) }}"
+
+- name: Snapmirror health check
+  ansible.builtin.assert:
+    that:
+      - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy') | unique == [true]
+    msg: "Snapmirror relationship is not healthy. Please check the Snapmirror status on the destination SVM {{ svmdr_pseudo.destination.svm.name }}."
+    quiet: true
+
+# Snapmirror Failback tasks STEP 3
+- name: Pause SnapMirror relationships
+  netapp.ontap.na_ontap_restit:
+    api: "/snapmirror/relationships/{{ sm_item.rel_id }}"
+    method: PATCH
+    body:
+      state: "paused"
+      force: true
+    <<: *dest_auth
+  register: sm_fb_pause_res
+  async: 600
+  poll: 0
+  loop: "{{ svmdr_pseudo.snapmirrors }}"
+  loop_control:
+    label: "{{ sm_item.source.path }} -> {{ sm_item.destination.path }}"
+    loop_var: sm_item
+  retries: 30
+  delay: 10
+  until: sm_fb_pause_res is not failed
+
+- name: Check transfer on pause is completed successfully [STEP 3] #Wait for pause to complete
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+      - state
+    parameters:
+      source.svm: "{{ svmdr_pseudo.source.svm.name }}"
+  register: sm_pause_tx_result
+  until: 
+    - sm_pause_tx_result.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique == ['success']
+    - sm_pause_tx_result.ontap_info.snapmirror_relationships.records | selectattr('state')          | map(attribute='state')          | unique == ['paused']
+  retries: "{{ sm_state_retries | default(100) }}"
+  delay:   "{{ sm_state_delay   | default(5) }}"
+
+- name: "Snapmirror quiesce + break"
+  netapp.ontap.na_ontap_snapmirror:
+    <<:                *src_auth
+    state:             present
+    source_endpoint:
+      path:            "{{ sm_item.destination.path }}"
+    destination_endpoint:
+      path:            "{{ sm_item.source.path }}"
+    relationship_state: broken
+    quiesced_time_out:  600
+  register: sm_fb_cutover_break_res
+  async: 600
+  poll: 0
+  loop: "{{ svmdr_pseudo.snapmirrors }}"
+  loop_control:
+    label: "{{ sm_item.source.path }} -> {{ sm_item.destination.path }}"
+    loop_var: sm_item
+  failed_when: 
+      - "sm_fb_cutover_break_res.failed and 'snapmirror data are transferring' in sm_fb_cutover_break_res.msg"
+      - "sm_fb_cutover_break_res.failed and 'Process still running' not in sm_fb_cutover_break_res.msg"
+      - "sm_fb_cutover_break_res.failed and 'Another transfer is in progress' not in sm_fb_cutover_break_res.msg"
+
+- name: Check for SM break to complete successfully [STEP 3]
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+      - state
+    parameters:
+      destination.svm: "{{ svmdr_pseudo.source.svm.name }}"
+  register: sm_break_result
+  until: sm_break_result.ontap_info.snapmirror_relationships.records | selectattr('state') | map(attribute='state') | unique == ['broken_off']
+  retries: "{{ sm_state_retries | default(100) }}"
+  delay:   "{{ sm_state_delay   | default(5) }}"
+
+- name: Snapmirror health check
+  ansible.builtin.assert:
+    that:
+      - sm_break_result.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy') | unique == [true]
+    msg: "Snapmirror relationship is not healthy. Please check the Snapmirror status on the source SVM {{ svmdr_pseudo.source.svm.name }}."
+    quiet: true
+
+########## STARTING PROD SVM
+
+- name: Starting PROD SVM [{{ svmdr_pseudo.source.svm.name }}]
+  netapp.ontap.na_ontap_svm:
+    <<:                *src_auth
+    state:             present
+    admin_state:       running
+    name:              "{{ svmdr_pseudo.source.svm.name }}"
+
+### RENAME PROD CIFS server back to PROD name
+
+- ansible.builtin.include_tasks: fb_rename_source_cifs.yml
+  when: 
+    - not skip_cifs_rename | default(false)
+    - svmdr_pseudo.source.cifs.name != '' and svmdr_pseudo.destination.cifs.name != ''
+
+########## RE-establish original relationship
+# Snapmirror Failback tasks STEP 4
+- name: Reactivation - original SM relationships [{{ svmdr_pseudo.source.svm.name }} --> {{ svmdr_pseudo.destination.svm.name }}]
+  netapp.ontap.na_ontap_snapmirror:
+    <<:                    *dest_auth
+    state:                 present
+    relationship_state:    active
+    source_endpoint:
+      path:                "{{ sm_item.source.path }}"
+    destination_endpoint:
+      path:                "{{ sm_item.destination.path }}"
+  register: sm_fb_orig_react_res
+  async: 600
+  poll: 0
+  loop: "{{ svmdr_pseudo.snapmirrors }}"
+  loop_control:
+    label: "{{ sm_item.source.path }} -> {{ sm_item.destination.path }}"
+    loop_var: sm_item
+  failed_when: 
+      - "sm_fb_orig_react_res.failed and 'snapmirror data are transferring' in sm_fb_orig_react_res.msg"
+      - "sm_fb_orig_react_res.failed and 'Process still running' not in sm_fb_orig_react_res.msg"
+      - "sm_fb_orig_react_res.failed and 'Another transfer is in progress' not in sm_fb_orig_react_res.msg"
+
+- name: Check for reactivation transfer to complete successfully [STEP 4]
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - transfer.state
+      - healthy
+      - state
+    parameters:
+      destination.svm: "{{ svmdr_pseudo.destination.svm.name }}"
+  register: sm_transfer_result
+  until: 
+    - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique == ['success']
+    - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('state')          | map(attribute='state')          | unique == ['snapmirrored']
+  retries: "{{ sm_state_retries | default(100) }}"
+  delay:   "{{ sm_state_delay   | default(5) }}"
+
+- name: Snapmirror health check
+  ansible.builtin.assert:
+    that:
+      - sm_transfer_result.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy') | unique == [true]
+    msg: "Snapmirror relationship is not healthy. Please check the Snapmirror status on the destination SVM {{ svmdr_pseudo.destination.svm.name }}."
+    quiet: true
+
+#### FINISHING UP
+- name: Print problems
+  ansible.builtin.debug:
+    msg: 
+      - "************************************************"
+      - "*"
+      - "*"
+      - "*"
+      - "CIFS rename issues: {{ cifs_rename_issues | default([]) }}"
+      - "*"
+      - "*"
+      - "*"
+      - "************************************************"
+  when: cifs_rename_issues | default([]) | length > 0
+
+- name: "SVMDR Snaplock: failback completed"
+  ansible.builtin.debug:
+    msg: "SVMDR Snaplock failback completed successfully. Prod SVM: {{ svmdr_pseudo.source.svm.name }}, DR SVM: {{ svmdr_pseudo.destination.svm.name }}"
+  when: cifs_rename_issues | default([]) | length == 0
+
+- name: "SVMDR Snaplock: failback completed with errors"
+  ansible.builtin.debug:
+    msg: "SVMDR Snaplock failback completed with errors. Please fix manually. Prod SVM: {{ svmdr_pseudo.source.svm.name }}, DR SVM: {{ svmdr_pseudo.destination.svm.name }}"
+  when: cifs_rename_issues | default([]) | length > 0
+...

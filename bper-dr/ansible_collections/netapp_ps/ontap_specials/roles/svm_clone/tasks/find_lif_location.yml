@@ -1,0 +1,39 @@
+---
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ dest_info.cluster.username }}"
+      password:         "{{ dest_info.cluster.password }}"
+      hostname:         "{{ dest_info.cluster.hostname }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Get ports in requested IPSpace {{ svm_clone_options.network.ipspace }}
+  netapp.ontap.na_ontap_rest_info:
+    <<: *dest_auth
+    use_python_keys: True
+    gather_subset:      
+      - network_ports_info
+    fields:
+      - name
+      - node.name
+    parameters:
+      broadcast_domain.ipspace.name:     "{{ svm_clone_options.network.ipspace }}"
+  register: dest_ports_info
+  when:
+    - svm_clone_options.network.ipspace is defined
+    - svm_clone_options.network.ipspace | length > 0
+
+- name: Assert IPSpace IP conflicts
+  ansible.builtin.assert:
+    that:
+      - svm_read_facts.ipspace.name != svm_clone_options.network.ipspace or svm_clone_options.svm_clone_destination | lower == 'remote'
+    fail_msg: "IPSpace {{ svm_clone_options.network.ipspace }} is already used by SVM {{ svm_read_facts.name }} on this cluster. Please use a different IPSpace."
+    quiet: true
+
+- name: Set fact with ports in requested IPSpace {{ svm_clone_options.network.ipspace }}
+  ansible.builtin.set_fact:
+    svm_clone_lif_port: "{{ dest_ports_info.ontap_info.network_ethernet_ports.records[0].name if svm_clone_options.network.lif_port is not defined else svm_clone_options.network.lif_port }}"
+    svm_clone_lif_node: "{{ dest_ports_info.ontap_info.network_ethernet_ports.records[0].node.name }}"
+...

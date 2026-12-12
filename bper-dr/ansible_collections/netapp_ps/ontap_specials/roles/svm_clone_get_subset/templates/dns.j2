@@ -1,0 +1,8 @@
+{%- if svm_read_data.dns is defined +%}
+dns:
+{%+ for dns_entry in svm_read_data.dns +%}
+  - domains:     {{ dns_entry.domains       | default(omit) }}
+    servers:     {{ dns_entry.servers       | default(omit) }}
+    skip_validation: True
+{% endfor %}
+{% endif %}

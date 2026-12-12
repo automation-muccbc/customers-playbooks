@@ -1,0 +1,19 @@
+
+
+ontap/svm/create
+----------------
+cluster:
+  management_ip: jamaica.muccbc.hq.netapp.com
+  name: jamaica.muccbc.hq.netapp.com
+
+svm:
+  allowed_protocols: nfs
+  language: c.utf_8
+  name: svm_alexeym_cedacri0
+  services:
+    cifs:
+      allowed: false
+    nfs:
+      allowed: true
+  subtype: default
+

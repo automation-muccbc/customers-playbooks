@@ -1,0 +1,33 @@
+##########################################################################
+#
+# - instances defaults
+# 
+#
+# 
+# Alexey Mikhaylov
+# NetApp Deutschland GmbH
+# Professional Services 2024
+##########################################################################
+vars_templates:
+vars_overrides:
+vars_local:
+vars_defaults:
+ 
+
+############# optional features 
+# Ignore volume creation when creating SVMDR pseudo clone
+ignore_volume_create: false
+# SM policy that supports Snaplock volumes
+sm_policy: 'DPDefault'
+# DR LIF port to assign to SVMDR SVM
+dr_lif_port: a0a-4 # or a0t
+# CIFS service rename skip flag
+input_skip_cifs_rename: false
+# Snapmirror retries and delays
+sm_state_retries: 300
+sm_state_delay: 10
+# to reduce console output on large collections
+nolog: false
+# set dryrun to true to see what would be applied (before creating any instance)
+input_dryrun: False
+playbook_dir: '/root'

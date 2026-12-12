@@ -1,0 +1,29 @@
+---
+- debug: var=vars_local
+# Level 100 deps
+- name: Processing dependencies level 100
+  when:
+    - not dryrun | default(false) | bool
+  block:
+    - name: Include roles for singular configuration items
+      include_tasks: include_role_one.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in singular_subset_items.100  
+
+    - name: Include roles for multi configuration items
+      include_tasks: include_role_multi.yml
+      vars:
+        qchild_var: "{{ mchild }}"
+      loop: "{{ clone_config }}"
+      loop_control:
+        loop_var: config_item
+        label: "{{ config_item }}"
+      when:
+        - config_item in multi_subset_items.100  
+...

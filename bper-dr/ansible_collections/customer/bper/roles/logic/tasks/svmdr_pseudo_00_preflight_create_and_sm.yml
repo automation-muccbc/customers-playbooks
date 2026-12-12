@@ -1,0 +1,29 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ ontap_username }}"
+      password:         "{{ ontap_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Collect vserver peering information
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - svm_peers_info
+    parameters:
+      svm.name:      "{{ input_prod_svm }}"
+      peer.svm.name: "{{ input_dr_svm }}"
+  register: vserver_peer_info
+
+- ansible.builtin.assert:
+    that:
+      - vserver_peer_info.ontap_info.svm_peers.records | length > 0
+    fail_msg: "SVM {{ input_dr_svm }} and {{ input_prod_svm }} are nooet peered. Peer SVMs and try again. Exiting."
+    quiet: true 
+
+...

@@ -1,0 +1,112 @@
+---
+- name: "Role - ontap/fpolicy/create"
+  when:
+    - svm.name         | default(false)
+    - fpolicy.events   | default([]) | length > 0
+    - fpolicy.policies | default([]) | length > 0
+    - fpolicy.engines  | default([]) | length > 0
+  block:
+  - set_fact:
+      auth: &auth
+        hostname: "{{ auth_rest.hostname | default(omit) }}"
+        username: "{{ auth_rest.username | default(omit) }}"
+        password: "{{ auth_rest.password | default(omit) }}"
+        key_filepath: "{{ auth_rest.key_filepath | default(omit) }}"
+        cert_filepath: "{{ auth_rest.cert_filepath | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest: always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_cluster:    "{{ cluster     | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/fpolicy/create','cluster',qlogdir,qlogname) }}"
+      l_svm:        "{{ svm         | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','svm',qlogdir,qlogname) }}"
+      l_fpolicy:    "{{ fpolicy     | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','fpolicy',qlogdir,qlogname) }}"
+
+  - name: Create fpolicy event for [{{ svm.name }}]
+    netapp.ontap.na_ontap_fpolicy_event:
+      <<:                *auth
+      state:             present
+      vserver:           "{{ svm.name }}"
+      name:              "{{ fp_event_item.name }}"
+      file_operations:   "{{ fp_event_item.file_operations    | default(omit) }}"
+      filters:           "{{ fp_event_item.filters            | default(omit) }}"
+      protocol:          "{{ fp_event_item.protocol           | default(omit) }}"
+      volume_monitoring: "{{ fp_event_item.volume_monitoring  | default(omit) }}"
+    loop: "{{ fpolicy.events | default([]) }}"
+    loop_control:
+      loop_var: fp_event_item
+
+  - name: Create fpolicy external engine for [{{ svm.name }}]
+    netapp.ontap.na_ontap_fpolicy_ext_engine:
+      <<: *auth
+      state:                        present
+      vserver:                      "{{ svm.name }}"
+      name:                         "{{ fp_engine_item.name }}"
+      extern_engine_type:           "{{ fp_engine_item.extern_engine_type | default(omit) }}"
+      is_resiliency_enabled:        "{{ fp_engine_item.is_resiliency_enabled | default(omit) }}"
+      resiliency_directory_path:    "{{ fp_engine_item.resiliency_directory_path | default(omit) }}"
+      max_connection_retries:       "{{ fp_engine_item.max_connection_retries | default(omit) }}"
+      max_server_reqs:              "{{ fp_engine_item.max_server_reqs | default(omit) }}"
+      recv_buffer_size:             "{{ fp_engine_item.recv_buffer_size | default(omit) }}"
+      send_buffer_size:             "{{ fp_engine_item.send_buffer_size | default(omit) }}"
+      port:                         "{{ fp_engine_item.port | default(omit) }}"
+      primary_servers:              "{{ fp_engine_item.primary_servers | default(omit) }}"
+      secondary_servers:            "{{ fp_engine_item.secondary_servers | default(omit) }}"
+      ssl_option:                   "{{ fp_engine_item.ssl_option | default(omit) }}"
+    loop: "{{ fpolicy.engines | default([]) }}"
+    loop_control:
+      loop_var: fp_engine_item
+  
+  - name: Create fpolicy policy for {{ svm.name }}]
+    netapp.ontap.na_ontap_fpolicy_policy:
+      <<: *auth
+      state:                        present
+      vserver:                      "{{ svm.name }}"
+      name:                         "{{ fp_pol_item.name }}"
+      allow_privileged_access:     "{{ fp_pol_item.allow_privileged_access | default(omit) }}"
+      engine:                      "{{ fp_pol_item.engine | default(omit) }}"
+      events:                      "{{ fp_pol_item.events | default([]) }}"
+      is_mandatory:                "{{ fp_pol_item.is_mandatory | default(omit) }}"
+      is_passthrough_read_enabled: "{{ fp_pol_item.is_passthrough_read_enabled | default(omit) }}"
+      privileged_user_name:        "{{ fp_pol_item.privileged_user_name | default(omit) }}"
+      #enabled:                     "{{ fp_pol_item.enabled | default(omit
+    loop: "{{ fpolicy.policies | default([]) }}"
+    loop_control:
+      loop_var: fp_pol_item
+    register: fpolicy_policy_result
+
+  - name: Create fpolicy scope for {{ svm.name }}]
+    netapp.ontap.na_ontap_fpolicy_scope:
+      <<: *auth
+      state:                        present
+      vserver:                      "{{ svm.name }}"
+      name:                         "{{ fp_pol_item.name }}"
+      is_monitoring_of_objects_with_no_extension_enabled: "{{ fp_pol_item.is_monitoring_of_objects_with_no_extension_enabled | default(omit) }}"
+      check_extensions_on_directories: "{{ fp_pol_item.check_extensions_on_directories | default(omit) }}"
+      export_policies_to_exclude:      "{{ fp_pol_item.export_policies_to_exclude | default(omit) }}"
+      export_policies_to_include:      "{{ fp_pol_item.export_policies_to_include | default(omit) }}"
+      file_extensions_to_exclude:      "{{ fp_pol_item.file_extensions_to_exclude | default(omit) }}"
+      file_extensions_to_include:      "{{ fp_pol_item.file_extensions_to_include | default(omit) }}"
+      shares_to_exclude:               "{{ fp_pol_item.shares_to_exclude | default(omit) }}"
+      shares_to_include:               "{{ fp_pol_item.shares_to_include | default(omit) }}"
+      volumes_to_exclude:              "{{ fp_pol_item.volumes_to_exclude | default(omit) }}"
+      volumes_to_include:              "{{ fp_pol_item.volumes_to_include | default(omit) }}"
+    loop: "{{ fpolicy.policies | default([]) }}"
+    loop_control:
+      loop_var: fp_pol_item
+    when: fpolicy_policy_result is success | default(false)
+  
+  - name: Enable or disable fpolicy for {{ svm.name }}]
+    netapp.ontap.na_ontap_fpolicy_status:
+      <<: *auth
+      state:            "{{ 'present' if fp_pol_item.enabled | default(true) else 'absent' }}"
+      vserver:          "{{ svm.name }}"
+      policy_name:      "{{ fp_pol_item.name }}"
+      sequence_number:  "{{ fp_pol_item.priority | default(omit) }}"
+    loop: "{{ fpolicy.policies | default([]) }}"
+    loop_control:
+      loop_var: fp_pol_item
+    when: fpolicy_policy_result is success | default(false)
+
+...

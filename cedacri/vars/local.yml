@@ -1,0 +1,30 @@
+vars_local: 
+  svm_default:
+    svm: 
+      name: "{{  vars_ext.input_svm_name }}"
+      allowed_protocols: "{{ vars_ext.input_proto |lower }}"
+      services:
+          cifs:
+            allowed: "{{ True if vars_ext.input_proto == 'CIFS' else False }}"
+          nfs:
+            allowed: "{{ True if vars_ext.input_proto == 'NFS' else False }}"
+    volume:
+      name: "{{  vars_ext.input_vol }}"
+      size: "{{  vars_ext.input_vol_size }}"
+      size_unit: gb
+    cluster:
+      name: "{{ vars_ext.input_cluster }}"
+      management_ip: "{{ vars_ext.input_cluster }}"
+    export_policy:
+      name:          "EP_{{ vars_ext.input_vol }}"
+      rules:
+        - client_match: "{{ vars_ext.export.client_match | default('0.0.0.0/0') }}"
+          rule_index: 1
+          ro_rule: any
+          rw_rule: any
+          protocol: nfs
+          super_user_security: sys
+    
+
+    
+ 

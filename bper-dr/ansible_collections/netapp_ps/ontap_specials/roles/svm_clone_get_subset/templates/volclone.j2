@@ -1,0 +1,24 @@
+volclone:
+{%+ for vol in svm_read_data.volclone +%}
+{% if vol.nas.path | default('') != '/' %}
+  - source_svm:           {{ s_cluster.svm.name }}
+    destination_svm:      {{ d_cluster.svm.name }}
+    source_volume:        {{ vol.name }}
+    destination_volume:   {{ vol.name }}
+    source_type:          {{ vol.type }}
+    export_policy:        {{ vol.nas.export_policy.name | default(omit) }}
+    junction_path:        {{ vol.nas.path               | default(omit) }}
+    snapshot_policy:      {{ vol.snapshot_policy.name   | default(omit) }}
+    snaplock_type:        {{ vol.snaplock.type          | default(omit) }}
+    {%+ if vol.space.snapshot is defined +%}
+    snapshot_autodelete:
+      enabled:                 "{{ vol.space.snapshot.autodelete.enabled                 | default(omit) }}"
+      commitment:              "{{ vol.space.snapshot.autodelete.commitment              | default(omit) }}"
+      defer_delete:            "{{ vol.space.snapshot.autodelete.defer_delete            | default(omit) }}"
+      delete_order:            "{{ vol.space.snapshot.autodelete.delete_order            | default(omit) }}"
+      defer_delete_prefix:     "{{ vol.space.snapshot.autodelete.prefix                  | default(omit) }}"
+      target_free_space:       "{{ vol.space.snapshot.autodelete.target_free_space       | default(omit) }}"
+      trigger:                 "{{ vol.space.snapshot.autodelete.trigger                 | default(omit) }}"
+    {% endif %}
+{% endif %}
+{% endfor %}

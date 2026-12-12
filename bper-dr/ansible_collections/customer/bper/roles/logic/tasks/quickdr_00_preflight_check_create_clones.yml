@@ -1,0 +1,39 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &dest_auth
+      username:         "{{ input_username }}"
+      password:         "{{ input_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Get ports in requested IPSpace {{ svm_cloning_opts.network.ipspace }}
+  netapp.ontap.na_ontap_rest_info:
+    <<: *dest_auth
+    use_python_keys: True
+    gather_subset:      
+      - network_ports_info
+    fields:
+      - name
+      - node.name
+    parameters:
+      broadcast_domain.ipspace.name:     "{{ svm_cloning_opts.network.ipspace }}"
+  register: dest_ports_info
+  when:
+    - svm_cloning_opts.network.ipspace is defined
+    - svm_cloning_opts.network.ipspace | length > 0
+
+- name: Assert found ports in IPSpace {{ svm_cloning_opts.network.ipspace }}
+  ansible.builtin.assert:
+    that:
+      - dest_ports_info.ontap_info.network_ethernet_ports.num_records > 0
+    fail_msg: "No ports found in IPSpace {{ svm_cloning_opts.network.ipspace }}"
+    quiet: true
+
+- name: Check logs folder exists and create if not
+  ansible.builtin.file:
+    path: "{{ qlogdir }}"
+    state: directory
+...

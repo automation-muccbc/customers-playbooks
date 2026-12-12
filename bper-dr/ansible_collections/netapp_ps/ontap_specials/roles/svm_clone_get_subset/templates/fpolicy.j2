@@ -1,0 +1,57 @@
+{% if svm_read_data.fpolicy is defined and svm_read_data.fpolicy | length > 0 %}
+fpolicy:
+  {%+ if svm_read_data.fpolicy[0].events is defined +%}
+  events:
+    {%+ for fpe in svm_read_data.fpolicy[0].events +%}
+      - name:                   {{ fpe.name }}
+        file_operations:        {{ fpe.file_operations | dict2items | selectattr('value', 'equalto', true) | map(attribute='key') | list if fpe.file_operations is defined else omit }}
+        filters:                {{ fpe.filters         | dict2items | selectattr('value', 'equalto', true) | map(attribute='key') | list if fpe.filters is defined else omit }}
+        monitor_fileop_failure: {{ fpe.monitor_fileop_failure | default(omit) }}
+        volume_monitoring:      {{ fpe.volume_monitoring      | default(omit) }}
+        protocol:               {{ fpe.protocol               | default(omit) }}
+    {% endfor %}
+  {% endif %}
+  {%+ if svm_read_data.fpolicy[0].engines | length > 0 +%}
+  engines:
+    {%+ for fpeng in svm_read_data.fpolicy[0].engines +%}
+      - name:                      {{ fpeng.name }}
+        extern_engine_type:        {{ fpeng.type                      | default(omit) }}
+        is_resiliency_enabled:     {{ fpeng.resiliency.enabled        | default(omit) }}
+        resiliency_directory_path: {{ fpeng.resiliency.directory_path | default(omit) }}
+        max_connection_retries:    {{ fpeng.max_connection_retries    | default(omit) }}
+        max_server_reqs:           {{ fpeng.max_server_requests       | default(omit) }}
+        recv_buffer_size:          {{ fpeng.buffer_size.recv_buffer   | default(omit) }}
+        send_buffer_size:          {{ fpeng.buffer_size.send_buffer   | default(omit) }}
+        port:                      {{ fpeng.port                      | default(omit) }}
+        primary_servers:           {{ fpeng.primary_servers           | default(omit) }}
+        secondary_servers:         {{ fpeng.secondary_servers         | default(omit) }}
+        ssl_option:                {{ fpeng.ssl_option                | default(omit) }}
+    {% endfor %}
+  {% endif %}
+  {%+ if svm_read_data.fpolicy[0].policies | length > 0 +%}
+  policies:
+    {%+ for fppol in svm_read_data.fpolicy[0].policies +%}
+      - name:                        {{ fppol.name }}
+        allow_privileged_access:     {{ fppol.allow_privileged_access                | default(omit) }}
+        engine:                      {{ fppol.engine.name                            | default(omit) }}
+        events:                      {{ fppol.events  | map(attribute='name') | list | default(omit) }}
+        is_mandatory:                {{ fppol.mandatory                              | default(omit) }}
+        is_passthrough_read_enabled: {{ fppol.passthrough_read                       | default(omit) }}
+        privileged_user_name:        {{ fppol.privileged_user                        | default(omit) }}
+        enabled:                     {{ fppol.enabled                                | default(omit) }}
+        priority:                    {{ fppol.priority                               | default(omit) }}
+        scope:                       
+          is_monitoring_of_objects_with_no_extension_enabled: {{ fppol.scope.object_monitoring_with_no_extension  | default(omit) }} 
+          check_extensions_on_directories: {{ fppol.scope.check_extensions_on_directories | default(omit) }}
+          export_policies_to_exclude:      {{ fppol.scope.exclude_export_policies         | default(omit) }}
+          export_policies_to_include:      {{ fppol.scope.include_export_policies         | default(omit) }}
+          file_extensions_to_exclude:      {{ fppol.scope.exclude_extension               | default(omit) }}
+          file_extensions_to_include:      {{ fppol.scope.include_extension               | default(omit) }}
+          shares_to_exclude:               {{ fppol.scope.exclude_shares                  | default(omit) }}
+          shares_to_include:               {{ fppol.scope.include_shares                  | default(omit) }}
+          volumes_to_exclude:              {{ fppol.scope.exclude_volumes                 | default(omit) }}
+          volumes_to_include:              {{ fppol.scope.include_volumes                 | default(omit) }}
+
+    {% endfor %}
+  {% endif %}
+{% endif%}

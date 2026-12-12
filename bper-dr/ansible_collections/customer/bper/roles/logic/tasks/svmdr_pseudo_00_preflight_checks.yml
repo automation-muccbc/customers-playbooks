@@ -1,0 +1,7 @@
+---
+- name: Check logs folder exists and create if not
+  ansible.builtin.file:
+    path: "{{ qlogdir }}"
+    state: directory
+
+...

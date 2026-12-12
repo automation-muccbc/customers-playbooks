@@ -1,0 +1,30 @@
+---
+- name: "Role - svm_clone_volumes/delete"
+  when: 
+    - vclone_item.source_svm    | default(false)
+    - vclone_item.source_volume | default(false)
+  block:
+  - set_fact:
+      auth: &auth
+        hostname:       "{{ auth_rest.hostname       | default(omit) }}"
+        username:       "{{ auth_rest.username       | default(omit) }}"
+        password:       "{{ auth_rest.password       | default(omit) }}"
+        key_filepath:   "{{ auth_rest.key_filepath   | default(omit) }}"
+        cert_filepath:  "{{ auth_rest.cert_filepath  | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest:       always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_cluster:     "{{ cluster | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('svm_clone_volumes','cluster',qlogdir,qlogname) }}"
+      l_vclone:      "{{ vclone  | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','vclone',qlogdir,qlogname) }}"
+  
+  - debug: var=vclone_item
+  
+  - name: Delete volume clone {{ vclone_item.destination_svm }}/{{ vclone.destination_volume }} <- {{ vclone_item.source_svm }}/{{ vclone.source_volume }}
+    netapp.ontap.na_ontap_volume:
+      <<:              *auth
+      state:           absent
+      vserver:         "{{ vclone_item.destination_svm }}"
+      name:            "{{ vclone_item.destination_volume }}"

@@ -1,0 +1,25 @@
+snapmirrors:
+{% for smrel in sm_destination_info.ontap_info.snapmirror_relationships.records %}
+  - destination:
+      cluster:
+        name:          {{ smrel.destination.cluster.name }}
+        hostname:      {{ inventory.hosts[smrel.destination.cluster.name.split('.')[0]]['cluster_mgmt'] }}
+        management_ip: {{ inventory.hosts[smrel.destination.cluster.name.split('.')[0]]['cluster_mgmt'] }}
+      svm:     
+        name:          {{ smrel.destination.svm.name }}
+      path:            {{ smrel.destination.path }}  
+      policy:
+        name:          {{ smrel.policy.name }}
+      state:           {{ smrel.state }}
+      healthy:         {{ smrel.healthy }}
+    source:
+      cluster:
+        name:          {{ input_prod_cluster.split('.')[0] }}
+        hostname:      {{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt']  }}
+        management_ip: {{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt']  }}
+      svm:
+        name:          {{ smrel.source.svm.name }}
+      path:            {{ smrel.source.path }}
+{% endfor %}
+
+

@@ -1,0 +1,13 @@
+- include_tasks: facts.yml
+- include_tasks: create.yml
+  register: sm_create_one_res
+  async: 600
+  poll: 0
+  
+- name: Wait for SM create asynchronous task to complete
+  async_status: 
+    jid: "{{ item.ansible_job_id }}"
+  register: async_sm_create_one_res
+  until: async_sm_create_one_res.finished
+  loop: "{{ sm_create_one_res.results }}"
+  retries: 30

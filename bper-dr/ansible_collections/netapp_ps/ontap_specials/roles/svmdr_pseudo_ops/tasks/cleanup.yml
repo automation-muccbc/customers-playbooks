@@ -1,0 +1,28 @@
+# reversed Snapmirror cleanup after failover and failback
+# ##########################################################################
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ ontap_username }}"
+      password:         "{{ ontap_password }}"
+      hostname:         "{{ inventory.hosts[svmdr.snapmirror.source.cluster.name]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+
+# TODO
+- name: Clean up - Removing reverse SM relationship [{{ svmdr.snapmirror.destination.svm.name }} --> {{ svmdr.snapmirror.source.svm.name }}]
+  netapp.ontap.na_ontap_snapmirror:
+    <<:                    *src_auth
+    state:                 absent
+    source_endpoint:
+      cluster:             "{{ svmdr.snapmirror.destination.cluster.name }}"
+      path:                "{{ svmdr.snapmirror.destination.svm.path }}"
+    destination_endpoint:
+      cluster:             "{{ svmdr.snapmirror.source.cluster.name }}"
+      path:                "{{ svmdr.snapmirror.source.svm.path }}"
+  when: 
+    - svmdr.snapmirror.has_reverse_sm is defined
+    - svmdr.snapmirror.has_reverse_sm | lower == "broken_off"

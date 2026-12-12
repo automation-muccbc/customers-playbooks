@@ -1,0 +1,90 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ ontap_username }}"
+      password:         "{{ ontap_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Render SVM Pseudo reversed Snapmirror info
+  ansible.builtin.set_fact:
+    vars_local_update:
+      svmdr_pseudo:
+        source:
+          cluster:
+            name:          "{{ input_dr_cluster.split('.')[0] }}"
+            hostname:      "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            management_ip: "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            username:      "{{ ontap_username }}"
+            password:      "{{ ontap_password }}"
+          svm:
+            name:          "{{ input_dr_svm }}"
+        destination:
+          cluster:
+            name:          "{{ input_prod_cluster.split('.')[0] }}"
+            hostname:      "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            management_ip: "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+            username:      "{{ ontap_username }}"
+            password:      "{{ ontap_password }}"
+          svm:
+            name:          "{{ input_prod_svm }}"
+
+- name: Including preserved SVM clone facts to vars_local
+  ansible.builtin.set_fact:
+    vars_local: "{{ vars_local | combine(vars_local_update, recursive=true) }}"
+
+
+- name: Read SVM source info
+  netapp.ontap.na_ontap_rest_info:
+    <<: *src_auth
+    use_python_keys:    True
+    gather_subset:
+      - vserver_info
+    fields:
+      - name
+    parameters:
+      name:             "{{ input_prod_svm }}"
+  register: svm_source_info
+
+- ansible.builtin.assert:
+    that:
+      - svm_source_info.ontap_info.svm_svms.records | length > 0
+    msg: "SVM source not found for SVM '{{ input_prod_svm }}' on cluster '{{ input_prod_cluster }}'."
+    quiet: true
+
+- name: Get volumes on SVM [{{ input_prod_svm }}]
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - volume_info
+    fields:
+      - name
+      - size
+      - snaplock.type
+      - nas.path
+    parameters:
+      svm.name: "{{ input_prod_svm }}"
+      is_svm_root: false
+  register: volumes_info
+
+- name: Render source volumes list
+  ansible.builtin.set_fact:
+    vars_local_vols: "{{ lookup('template', 'svmdr_pseudo_volumes.j2') | from_yaml }}"
+
+- name: Merging logic found facts with vars_local
+  ansible.builtin.set_fact:
+    vars_local: "{{ vars_local | default({}) | combine(vars_local_vols, recursive=true)}}"
+
+- name: Render Snapmirrors list for create
+  ansible.builtin.set_fact:
+    vars_local_snapmirrors: "{{ lookup('template', 'svmdr_pseudo_snapmirrors.j2') | from_yaml }}"
+
+- name: Merging logic found facts with vars_local
+  ansible.builtin.set_fact:
+    vars_local: "{{ vars_local | default({}) | combine(vars_local_snapmirrors, recursive=true)}}"
+
+...

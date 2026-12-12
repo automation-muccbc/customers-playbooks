@@ -1,0 +1,14 @@
+{% if svm_read_data.quota_rule is defined %}
+quota_rules:
+{% for q in svm_read_data.quota_rule %}
+  - disk_limit:           {{ q.space.hard_limit | default(omit) }}
+    file_limit:           {{ q.files.hard_limit | default(omit) }}
+    perform_user_mapping: {{ q.user_mapping     | default(omit) }}
+    qtree:                {{ q.name             | default(omit) }}
+    quota_target:         {{ q.group.name if q.type == 'group' else q.qtree.name if q.type == 'tree' else q.users|map(attribute='name')|join(',') }}
+    soft_disk_limit:      {{ q.space.soft_limit | default(omit) }}
+    soft_file_limit:      {{ q.files.soft_limit | default(omit) }}
+    type:                 {{ q.type             | default(omit)}}
+    volume:               {{ q.volume.name }}
+{% endfor %}
+{% endif %}

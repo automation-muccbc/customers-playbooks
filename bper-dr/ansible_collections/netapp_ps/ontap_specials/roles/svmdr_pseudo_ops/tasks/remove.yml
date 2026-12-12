@@ -1,0 +1,23 @@
+# The task removes Snapmirror relationships and destination SVM 
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ svmdr_pseudo.source.cluster.username }}"
+      password:         "{{ svmdr_pseudo.source.cluster.password }}"
+      hostname:         "{{ svmdr_pseudo.source.cluster.management_ip }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ svmdr_pseudo.destination.cluster.username }}"
+      password:         "{{ svmdr_pseudo.destination.cluster.password }}"
+      hostname:         "{{ svmdr_pseudo.destination.cluster.management_ip }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+...

@@ -1,0 +1,8 @@
+---
+
+## Naming facts
+- name: Merge Extravars
+  ansible.builtin.set_fact:
+    cifs_local_group: "{{ 'cifs_local_group' | netapp_ps.maf.merge_lists(v=vars_local,required_keys=['name'],c=qtask_child) }}"
+
+...

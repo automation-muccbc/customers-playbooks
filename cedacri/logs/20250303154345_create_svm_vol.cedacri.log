@@ -1,0 +1,18 @@
+
+
+ontap/svm/create
+----------------
+cluster:
+  {}
+
+svm:
+  allowed_protocols: nfs
+  language: c.utf_8
+  name: svm_alexeym_cedacri0
+  services:
+    cifs:
+      allowed: false
+    nfs:
+      allowed: true
+  subtype: default
+

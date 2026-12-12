@@ -1,0 +1,27 @@
+##########################################################################
+#
+# - instances defaults
+# 
+#
+# 
+# Alexey Mikhaylov
+# NetApp Deutschland GmbH
+# Professional Services 2024
+##########################################################################
+vars_templates:
+vars_overrides:
+vars_local:
+vars_defaults:
+
+
+############# optional features 
+# to reduce console output on large collections
+nolog: false
+# debug output
+no_verbose: true
+# DR LIF port to assign to SVMDR SVM
+#dr_lif_port: a0a-443
+# set dryrun to true to see what would be applied (before creating any instance)
+input_dryrun: False
+
+playbook_dir: '/root'

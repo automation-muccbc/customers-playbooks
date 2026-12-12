@@ -1,0 +1,115 @@
+---
+- name: Set connection details source
+  ansible.builtin.set_fact:
+    src_auth:           &src_auth
+      username:         "{{ ontap_username }}"
+      password:         "{{ ontap_password }}"
+      hostname:         "{{ inventory.hosts[input_prod_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Always
+  no_log: "{{ nolog | default(true) }}"
+
+- name: Set connection details dest
+  ansible.builtin.set_fact:
+    dest_auth:          &dest_auth
+      username:         "{{ ontap_username }}"
+      password:         "{{ ontap_password }}"
+      hostname:         "{{ inventory.hosts[input_dr_cluster.split('.')[0]]['cluster_mgmt'] }}"
+      validate_certs:   false
+      use_rest:         Auto
+  no_log: "{{ nolog | default(true) }}"
+
+
+######## Collect SVMDR vserver information from source and destination clusters ########
+- name: Collect DR vserver information
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset:
+      - vserver_info
+    fields:
+      - state
+      - name
+    parameters:
+      name: "{{ input_dr_svm }}"
+  register: vserver_destination_info
+
+- name: Collect Prod vserver source information
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *src_auth
+    use_python_keys: True
+    gather_subset: 
+      - vserver_info
+    fields:
+      - state
+      - name
+    parameters:
+      name: "{{ input_prod_svm }}"
+  register: vserver_source_info
+
+################ perform checks against source and destination SVMs existance and status ################
+
+- ansible.builtin.assert:
+    that:
+      - vserver_destination_info.ontap_info.svm_svms.records | length > 0
+    fail_msg: "Destination SVM {{ input_dr_svm }} not found on cluster {{ input_dr_cluster.split('.')[0] }}. Exiting."
+    quiet: true
+
+- ansible.builtin.assert:
+    that:
+      - vserver_source_info.ontap_info.svm_svms.records | length > 0
+    fail_msg: "Source SVM {{ input_prod_svm }} not found on cluster {{ input_prod_cluster.split('.')[0] }}. Exiting."
+    quiet: true
+
+- ansible.builtin.assert:
+    that:
+      - vserver_source_info.ontap_info.svm_svms.records[0].state == 'running' and vserver_destination_info.ontap_info.svm_svms.records[0].state == 'stopped'
+    msg: 
+      - "Source SVM {{ input_prod_svm }} state:   {{ vserver_source_info.ontap_info.svm_svms.records[0].state }}"
+      - "Destination SVM {{ input_dr_svm }} state:   {{ vserver_destination_info.ontap_info.svm_svms.records[0].state }}"
+      - "Source SVM {{ input_prod_svm }} must be running and destination SVM {{ input_dr_svm }} must be stopped before failover operation can be performed. Exiting."
+    quiet: true
+
+### Collect Snapmirror information from destination cluster {{ input_dr_cluster.split('.')[0] }}
+- name: Collect Snapmirror information from DR cluster [{{ input_dr_cluster.split('.')[0] }}]
+  netapp.ontap.na_ontap_rest_info:
+    <<:              *dest_auth
+    use_python_keys: True
+    gather_subset: 
+      - snapmirror_info
+    fields:
+      - destination
+      - source
+      - state
+      - healthy
+      - policy.name
+      - transfer.state
+    parameters:
+      destination.svm: "{{ input_dr_svm }}"
+  register: sm_destination_info
+
+- name: Assert SM destination information
+  ansible.builtin.assert:
+    that:
+      - sm_destination_info.ontap_info.snapmirror_relationships.num_records > 0
+    msg: "No SVMDR relationships found for source SVM {{ input_prod_svm }} on cluster {{ input_prod_cluster.split('.')[0] }}. Exiting."
+    quiet: true
+
+- debug: 
+    msg: 
+      - "All SM idle:    {{ sm_destination_info.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique  }}"
+      - "All SM healthy: {{ sm_destination_info.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy') }}"
+
+- name: Failover preflight Snapmirror status check
+  ansible.builtin.assert:
+    that:
+      - sm_destination_info.ontap_info.snapmirror_relationships.records | selectattr('transfer.state') | map(attribute='transfer.state') | unique | length == 1
+      - (sm_destination_info.ontap_info.snapmirror_relationships.records | selectattr('healthy') | map(attribute='healthy')) is all
+    msg: "Preflight check failed. Check SVMDR SnapMirror state. Exiting."
+    quiet: true
+################## End SVMs status end checks ##################
+
+# - fail: msg=STOP
+- ansible.builtin.debug:
+    msg: "Preflight checks passed. Proceeding with SVMDR failover operation."
+...

@@ -1,0 +1,6 @@
+volumes:
+{% for vol in svm_read_data.volume %}
+{% if not vol.is_svm_root | bool and not vol.clone.is_flexclone | bool %}
+  - name:      {{ vol.name   | default(omit) }}
+{% endif %}
+{% endfor %}

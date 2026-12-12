@@ -1,0 +1,55 @@
+---
+- name: "Role - ontap/audit/create"
+  block:
+  - set_fact:
+      auth: &auth
+        hostname: "{{ auth_rest.hostname | default(omit) }}"
+        username: "{{ auth_rest.username | default(omit) }}"
+        password: "{{ auth_rest.password | default(omit) }}"
+        key_filepath:   "{{ auth_rest.key_filepath | default(omit) }}"
+        cert_filepath:  "{{ auth_rest.cert_filepath | default(omit) }}"
+        validate_certs: "{{ auth_rest_validate_certs | default(false) }}"
+        use_rest: always
+    no_log: true
+
+  # logging
+  - set_fact:
+      l_cluster: "{{ cluster         | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('ontap/audit/create','cluster',qlogdir,qlogname) }}"
+      l_svm:     "{{ svm             | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','svm',qlogdir,qlogname) }}"
+      l_audit:   "{{ audit           | to_nice_yaml(2) | indent(2,true) | netapp_ps.maf.do_log('','audit',qlogdir,qlogname) }}"
+
+  ## Create Audit configuration
+  - name: Create Audit configuration for SVM [{{ svm.name | default('None') }}]         
+    netapp.ontap.na_ontap_vserver_audit:
+      <<:                     *auth
+      state:                  present
+      vserver:                "{{ svm.name }}"
+      enabled:                "{{ audit.enabled | default(false) }}"
+      events:
+        authorization_policy: "{{ audit.events.authorization_policy    | default(omit) }}"
+        cap_staging:          "{{ audit.events.cap_staging             | default(omit) }}"
+        cifs_logon_logoff:    "{{ audit.events.cifs_logon_logoff       | default(omit) }}"
+        file_operations:      "{{ audit.events.file_operations         | default(omit) }}"
+        file_share:           "{{ audit.events.file_share              | default(omit) }}"
+        security_group:       "{{ audit.events.security_group          | default(omit) }}"
+        user_account:         "{{ audit.events.user_account            | default(omit) }}"
+      guarantee:              "{{ audit.guarantee                      | default(omit) }}"
+      log:
+        format:               "{{ audit.log.format                     | default(omit) }}"
+        retention:
+          count:              "{{ audit.log.retention.count            | default(omit) }}"
+          duration:           "{{ audit.log.retention.duration         | default(omit) }}"
+        rotation:
+          schedule:
+            days:             "{{ audit.log.rotation.schedule.days     | default(omit) }}"
+            hours:            "{{ audit.log.rotation.schedule.hours    | default(omit) }}"
+            minutes:          "{{ audit.log.rotation.schedule.minutes  | default(omit) }}"
+            months:           "{{ audit.log.rotation.schedule.months   | default(omit) }}"
+            weekdays:         "{{ audit.log.rotation.schedule.weekdays | default(omit) }}"
+          size:               "{{ audit.log.rotation.size              | default(omit) }}"
+      log_path:               "{{ audit.log_path  }}"
+    when:
+      - svm.name       | default(false)
+      - audit.log_path | default(false)
+
+...
